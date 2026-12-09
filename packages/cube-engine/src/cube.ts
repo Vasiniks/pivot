@@ -134,3 +134,12 @@ export function fromFaceletString(s: string): CubeState {
     return i
   })
 }
+
+/**
+ * Raw serialisation: each sticker as the letter of the face its colour
+ * belongs to in the standard scheme (U=white, F=green...). Unlike
+ * `toFaceletString` this preserves orientation. Inverse of `fromFaceletString`.
+ */
+export function serializeState(state: CubeState): string {
+  return Array.from(state, (c) => FACES[c]).join('')
+}

@@ -1,0 +1,9 @@
+{
+  "name": "@pivot/solve-model",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Solve session format, movement event stream, corrections and state reconstruction. Framework-independent.",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": { "@pivot/cube-engine": "*" }
+}

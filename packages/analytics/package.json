@@ -1,0 +1,9 @@
+{
+  "name": "@pivot/analytics",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "TPS, pauses, consistency, CFOP segmentation and averages. Framework-independent.",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": { "@pivot/cube-engine": "*", "@pivot/solve-model": "*" }
+}
