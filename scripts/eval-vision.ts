@@ -41,7 +41,8 @@ for (const row of rows) {
     const trueStates = Array.from({ length: video.frameCount }, (_, f) => video.stateAt(f))
     const motion = Array.from({ length: video.frameCount }, (_, f) => video.inMotion(f))
     for (const mode of ['known', 'back'] as const) {
-      const r = decodeVideo(analyses, mode === 'known' ? { initial: applyAlg(SOLVED, scramble) } : {})
+      const colourRef = { colourModel: tracker.colour, iterations: Number(process.env.ITER ?? 0) }
+      const r = decodeVideo(analyses, mode === 'known' ? { initial: applyAlg(SOLVED, scramble), ...colourRef } : colourRef)
       const c = compareUpToGrip(video.truth, r.events)
       const s = compareMoves(video.truth, r.events)
       const a = acc[mode]

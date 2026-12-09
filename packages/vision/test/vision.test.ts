@@ -53,7 +53,7 @@ describe('end to end on a rendered solve', () => {
     const tr = new CubeTracker()
     const analyses: FrameAnalysis[] = []
     for (let f = 0; f < video.frameCount; f++) analyses.push(tr.process(video.render(f), video.frameTime(f)))
-    const r = decodeVideo(analyses)
+    const r = decodeVideo(analyses, { colourModel: tr.colour })
     const c = compareUpToGrip(video.truth, r.events)
     expect(c.moveAccuracy).toBe(1)
   }, 60_000)

@@ -150,14 +150,8 @@ export function findBlobs(img: RGBAImage, opts: SegmentOptions = {}): Blob[] {
   const minA = Math.max(8, (opts.minAreaFrac ?? 0.00015) * n)
   const maxA = (opts.maxAreaFrac ?? 0.04) * n
   const out: Blob[] = []
-  const dbg = (globalThis as { __segDebug?: (x: object) => void }).__segDebug
   for (const s of acc) {
     const c = s[0]!
-    if (dbg && c > minA) {
-      const mx = s[1]! / c, my = s[2]! / c
-      const sxx = s[3]! / c - mx * mx + 1 / 12, sxy = s[4]! / c - mx * my, syy = s[5]! / c - my * my + 1 / 12
-      dbg({ x: mx * factor, y: my * factor, c, ratio: c / Math.sqrt(sxx * syy - sxy * sxy), L: s[6]! / c })
-    }
     if (c < minA || c > maxA) continue
     const mx = s[1]! / c, my = s[2]! / c
     // +1/12: pixel extent (each pixel is a unit square)

@@ -3,8 +3,8 @@ import type { FrameObservation } from '@pivot/recognition'
 import { ColourModel, colourFeature, type ColourModelOptions, type Feature } from './colour.ts'
 import type { RGBAImage } from './image.ts'
 import { findLattices, type Lattice } from './lattice.ts'
-import { dot, matMul, rotationAngle, transpose, type Mat3 } from './math.ts'
-import { CUBE_SYMMETRIES, alignTo, decomposeFace, focalFromHomography, orthonormalize, type FaceFrame } from './pose.ts'
+import { cross, dot, matMul, matVec, rotationAngle, transpose, type Mat3 } from './math.ts'
+import { CUBE_SYMMETRIES, alignTo, decomposeFace, faceAgreement, focalFromHomography, gridPoint, jacobianAtCentre, orthonormalize, projectPoint, refineBody, type FaceAxes, type FaceFrame } from './pose.ts'
 import { findBlobs, type SegmentOptions } from './segment.ts'
 
 /*
@@ -21,8 +21,10 @@ export interface TrackerOptions {
   focal?: number
   segment?: SegmentOptions
   colour?: ColourModelOptions
-  /** Faces further than this (degrees) from the consensus are treated as moving. */
+  /** Faces spun further than this (degrees, in-plane) from the consensus are treated as moving. */
   consensusDeg?: number
+  /** Tolerance (degrees) for a face normal's disagreement, which is noisy under perspective. */
+  tiltDeg?: number
   /** Angle margin (degrees) by which another orientation must fit better before relabelling. */
   relabelMarginDeg?: number
 }
@@ -31,6 +33,11 @@ export interface TrackedFace {
   lattice: Lattice
   frame: FaceFrame
   consistent: boolean
+  /** body axes (body coordinates) of the lattice's i and j directions, when fitted */
+  bi?: Vec3
+  bj?: Vec3
+  /** grid offset correcting a partial lattice that was placed in the wrong rows/columns */
+  shift?: [number, number]
 }
 
 export interface FrameAnalysis {
@@ -53,6 +60,23 @@ for (const f of FACELETS) FACELET_KEY.set([...f.position, ...f.normal].join(',')
 
 function col(M: Mat3, k: number): Vec3 {
   return [M[k]!, M[3 + k]!, M[6 + k]!]
+}
+
+/** Body axes of a face's grid directions, from its 3D frame (null if degenerate). */
+function associate(B: Mat3, f: FaceFrame): { bi: Vec3; bj: Vec3 } | null {
+  const T = transpose(B)
+  const bi = snapAxis(matVec(T, f.r1))
+  const bj = snapAxis(matVec(T, f.r2))
+  return dot(bi, bj) === 0 ? { bi, bj } : null
+}
+
+/** Nearest signed unit axis. */
+function snapAxis(v: Vec3): Vec3 {
+  const a = [Math.abs(v[0]), Math.abs(v[1]), Math.abs(v[2])]
+  const k = a[0]! >= a[1]! && a[0]! >= a[2]! ? 0 : a[1]! >= a[2]! ? 1 : 2
+  const out: [number, number, number] = [0, 0, 0]
+  out[k] = Math.sign(v[k]!) || 1
+  return out
 }
 
 /** Body->view labelling for a body frame: U = most up, F = most toward camera, R = U x F. */
@@ -84,6 +108,55 @@ export class CubeTracker {
     this.colour = new ColourModel(opts.colour)
   }
 
+  private centre: { c: Vec3; t: number } | null = null
+
+  private resolveShifts(faces: TrackedFace[], B: Mat3, cam: { width: number; height: number; focal: number }, t: number) {
+    const span = (f: TrackedFace) => {
+      const is = new Set<number>(), js = new Set<number>()
+      f.lattice.cells.forEach((c, k) => { if (c) { is.add((k % 3) - 1); js.add(Math.floor(k / 3) - 1) } })
+      return { is, js }
+    }
+    const normalOf = (f: TrackedFace): Vec3 => {
+      let nb = cross(f.bi!, f.bj!)
+      if (dot(matVec(B, nb), f.frame.t) > 0) nb = [-nb[0], -nb[1], -nb[2]]
+      return matVec(B, nb)
+    }
+    // cube centre from complete faces
+    const cs: Vec3[] = []
+    for (const f of faces) {
+      const { is, js } = span(f)
+      if (is.size < 3 || js.size < 3) continue
+      const { P } = gridPoint(f.lattice.H, B, f.bi!, f.bj!, cam)
+      const n = normalOf(f)
+      cs.push([P[0] - 1.5 * n[0], P[1] - 1.5 * n[1], P[2] - 1.5 * n[2]])
+    }
+    if (cs.length) {
+      const c: Vec3 = [0, 1, 2].map((k) => cs.reduce((s, v) => s + v[k]!, 0) / cs.length) as unknown as Vec3
+      this.centre = { c, t }
+    }
+    const centre = this.centre && t - this.centre.t < 400 ? this.centre.c : null
+    if (!centre) return
+    for (const f of faces) {
+      const { is, js } = span(f)
+      if (is.size === 3 && js.size === 3) continue
+      const n = normalOf(f)
+      const ui = matVec(B, f.bi!), uj = matVec(B, f.bj!)
+      const { J, x, y } = jacobianAtCentre(f.lattice.H)
+      const pitch = (Math.hypot(J[0], J[2]) + Math.hypot(J[1], J[3])) / 2
+      const opts = (present: Set<number>) => [-1, 0, 1].filter((d) => [...present].every((v) => Math.abs(v + d) <= 1))
+      let best: [number, number] = [0, 0], bd = Infinity, d0 = Infinity
+      for (const di of opts(is))
+        for (const dj of opts(js)) {
+          const P: Vec3 = [0, 1, 2].map((k) => centre[k]! + 1.5 * n[k]! + di * ui[k]! + dj * uj[k]!) as unknown as Vec3
+          const [px, py] = projectPoint(P, cam)
+          const d = Math.hypot(px - x, py - y) / pitch
+          if (di === 0 && dj === 0) d0 = d
+          if (d < bd) { bd = d; best = [di, dj] }
+        }
+      if ((best[0] || best[1]) && bd < 0.5 && d0 - bd > 0.4) f.shift = best
+    }
+  }
+
   focalFor(img: { width: number; height: number }): number {
     if (this.opts.focal) return this.opts.focal
     if (this.focals.length < 3) return Math.max(img.width, img.height) * 1.0
@@ -108,35 +181,90 @@ export class CubeTracker {
       if (frame) faces.push({ lattice: l, frame, consistent: false })
     }
 
-    // consensus body frame
-    const limit = ((this.opts.consensusDeg ?? 14) * Math.PI) / 180
+    // body pose. Continuity first: faces whose grid directions agree, in the
+    // image, with the previous pose's projected axes are stationary; a layer
+    // that is turning shows its grid rotated and is left out. If nothing
+    // agrees (fast whole-cube rotation, or re-acquisition), fall back to a
+    // consensus among the faces' own 3D frames; a lone spinning face is held
+    // (one face cannot tell a layer turn from a cube rotation).
+    const limit = ((this.opts.consensusDeg ?? 12) * Math.PI) / 180
+    const tiltLimit = ((this.opts.tiltDeg ?? 45) * Math.PI) / 180
     let body: Mat3 | null = null
-    if (faces.length) {
-      const ref = this.body
+    const ref = this.body
+    const recent = !!ref && this.lastT !== null && t - this.lastT < 500
+    let set: number[] = []
+    if (faces.length && ref && recent) {
+      faces.forEach((f, i) => {
+        const assoc = associate(ref, f.frame)
+        if (!assoc) return
+        const a = faceAgreement(f.lattice.H, ref, cam, assoc)
+        if (a.err < limit) { set.push(i); f.bi = a.bi; f.bj = a.bj }
+      })
+    }
+    if (!set.length && faces.length) {
       const cands = faces.map((f) => (ref ? alignTo(ref, f.frame.R).R : f.frame.R))
-      let bestScore = -1, bestSet: number[] = []
+      const agreesWith = (A: Mat3, C: Mat3, n: Vec3) => {
+        const total = rotationAngle(A, C)
+        const nb = [0, 1, 2].map((k) => Math.abs(dot(col(A, k), n)))
+        const tilt = Math.acos(Math.min(1, Math.max(...nb)))
+        const spin = Math.sqrt(Math.max(0, total * total - tilt * tilt))
+        return spin < 1.5 * limit && tilt < tiltLimit
+      }
+      let bestScore = -1
       for (let a = 0; a < cands.length; a++) {
-        const set: number[] = []
+        const s2: number[] = []
         let score = 0
         for (let b = 0; b < cands.length; b++) {
           const cb = alignTo(cands[a]!, cands[b]!)
-          if (cb.angle < limit) { set.push(b); score += faces[b]!.lattice.count }
+          if (agreesWith(cands[a]!, cb.R, faces[b]!.frame.n)) { s2.push(b); score += faces[b]!.lattice.count }
         }
-        // prefer agreement with the previous frame when scores tie
-        if (ref) score += 0.5 * Math.max(0, 1 - rotationAngle(ref, cands[a]!) / limit)
-        if (score > bestScore) { bestScore = score; bestSet = set }
+        if (score > bestScore) { bestScore = score; set = s2 }
       }
-      const anchor = cands[bestSet[0]!]!
-      const sum = new Array<number>(9).fill(0)
-      for (const b of bestSet) {
-        faces[b]!.consistent = true
-        const al = alignTo(anchor, cands[b]!).R
-        const w = faces[b]!.lattice.count
-        for (let k = 0; k < 9; k++) sum[k]! += w * al[k]!
+      if (recent && set.length < 2) set = [] // lone face: ambiguous, hold
+      if (set.length) {
+        const anchor = cands[set[0]!]!
+        const sum = new Array<number>(9).fill(0)
+        for (const b of set) {
+          const al = alignTo(anchor, cands[b]!).R
+          for (let k = 0; k < 9; k++) sum[k]! += faces[b]!.lattice.count * al[k]!
+        }
+        const avg = orthonormalize(sum as unknown as Mat3)
+        set = set.filter((b) => {
+          const assoc = associate(avg, faces[b]!.frame)
+          if (!assoc) return false
+          faces[b]!.bi = assoc.bi
+          faces[b]!.bj = assoc.bj
+          return true
+        })
+        body = avg
       }
-      body = orthonormalize(sum as unknown as Mat3)
-      if (ref) body = alignTo(ref, body).R
+    } else if (set.length) {
+      body = ref
     }
+    if (body && set.length) {
+      for (const b of set) faces[b]!.consistent = true
+      const axes: FaceAxes[] = set.map((b) => ({ H: faces[b]!.lattice.H, bi: faces[b]!.bi!, bj: faces[b]!.bj!, weight: faces[b]!.lattice.count }))
+      const refined = refineBody(body, axes, cam)
+      if (refined.rms < 0.25 && rotationAngle(refined.B, body) < (35 * Math.PI) / 180) {
+        // re-express the faces' axes if the refined pose is closer to another symmetry
+        body = refined.B
+      }
+      if (ref) {
+        const al = alignTo(ref, body)
+        const S = matMul(transpose(body), al.R)
+        for (const b of set) {
+          faces[b]!.bi = snapAxis(matVec(transpose(S), faces[b]!.bi!))
+          faces[b]!.bj = snapAxis(matVec(transpose(S), faces[b]!.bj!))
+        }
+        body = al.R
+      }
+    } else if (ref && recent) {
+      body = null // hold: keep the previous pose, emit nothing for this frame
+    }
+
+    // partial lattices (missing a whole row or column) fit the 3x3 window two
+    // ways; place them using the cube centre from complete faces (or recent frames)
+    if (body) this.resolveShifts(faces.filter((f) => f.consistent && f.bi && f.bj), body, cam, t)
 
     let angularSpeed: number | null = null
     if (body && this.body && this.lastT !== null && t > this.lastT) {
@@ -189,16 +317,29 @@ export class CubeTracker {
       }
       const seen = new Set<number>()
       let consistentCells = 0
+      const L = this.label!
+      const bodyToView = (v: Vec3): Vec3 => matVec(transpose(L), v)
       for (const f of faces) {
         if (!f.consistent) continue
-        const n = snap(toView(f.frame.n))
-        const a1 = snap(toView(f.frame.r1))
-        const a2 = snap(toView(f.frame.r2))
+        let n: Vec3, a1: Vec3, a2: Vec3
+        if (f.bi && f.bj) {
+          // exact: grid axes are body axes; the normal is the one facing the camera
+          let nb = cross(f.bi, f.bj)
+          if (dot(matVec(body!, nb), f.frame.t) > 0) nb = [-nb[0], -nb[1], -nb[2]]
+          n = bodyToView(nb)
+          a1 = bodyToView(f.bi)
+          a2 = bodyToView(f.bj)
+        } else {
+          n = snap(toView(f.frame.n))
+          a1 = snap(toView(f.frame.r1))
+          a2 = snap(toView(f.frame.r2))
+        }
         for (let j = -1; j <= 1; j++)
           for (let i = -1; i <= 1; i++) {
             const blob = f.lattice.cells[(j + 1) * 3 + (i + 1)]
             if (!blob) continue
-            const pos = [0, 1, 2].map((c) => n[c]! + i * a1[c]! + j * a2[c]!)
+            const si = i + (f.shift?.[0] ?? 0), sj = j + (f.shift?.[1] ?? 0)
+            const pos = [0, 1, 2].map((c) => n[c]! + si * a1[c]! + sj * a2[c]!)
             const idx = FACELET_KEY.get([...pos, ...n].join(','))
             if (idx === undefined || seen.has(idx)) continue
             seen.add(idx)

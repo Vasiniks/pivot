@@ -11,11 +11,11 @@ import {
 import type { FrameAnalysis } from './tracker.ts'
 
 /*
- * Whole-video decoding with colour self-calibration (EM, in colour-feature space):
- *   decode -> label every confidently-seen sticker with the decoded state ->
- *   fit a Gaussian per colour to this video's lighting -> recompute
- *   likelihoods -> decode again.
- * Then re-express the result in the most plausible grip.
+ * Whole-video decoding:
+ *   calibrate colours for this video (unsupervised clustering of every
+ *   confidently seen sticker, matched to the reference palette up to an
+ *   illuminant offset) -> decode -> optional decoder-labelled EM ->
+ *   re-express the result in the most plausible grip.
  */
 
 export interface VideoDecodeOptions {
@@ -23,6 +23,7 @@ export interface VideoDecodeOptions {
   initial?: CubeState
   /** End constraint for forward decoding (default: solved). */
   final?: CubeState | 'solved' | null
+  /** decoder-labelled colour EM passes after the first decode (default 0) */
   iterations?: number
   decode?: Partial<DecodeOptions>
 }
@@ -119,15 +120,98 @@ export function reweight(analyses: readonly FrameAnalysis[], colours: readonly (
   })
 }
 
-export function decodeVideo(analyses: readonly FrameAnalysis[], opts: VideoDecodeOptions = {}): VideoDecodeResult {
+function gaussianFrom(xs: readonly (readonly number[])[]): ColourGaussian | null {
+  if (xs.length < 12) return null
+  const mean = [0, 1, 2].map((c) => xs.reduce((sum, x) => sum + x[c]!, 0) / xs.length) as [number, number, number]
+  const cov = new Array<number>(9).fill(0)
+  for (const x of xs) for (let p = 0; p < 3; p++) for (let q = 0; q < 3; q++) cov[p * 3 + q]! += ((x[p]! - mean[p]!) * (x[q]! - mean[q]!)) / xs.length
+  for (let p = 0; p < 3; p++) cov[p * 4]! += 0.01
+  const iv = inv3(cov)
+  return iv ? { mean, icov: iv.inv, logNorm: -0.5 * Math.log(iv.det), samples: xs.length } : null
+}
+
+function permutations(n: number): number[][] {
+  if (n === 1) return [[0]]
+  const out: number[][] = []
+  for (const p of permutations(n - 1)) for (let i = 0; i <= p.length; i++) out.push([...p.slice(0, i), n - 1, ...p.slice(i)])
+  return out
+}
+const PERMS6 = permutations(NUM_COLORS)
+
+/**
+ * Unsupervised colour calibration for one video: k-means (k = 6) over every
+ * confidently seen sticker, then the cluster -> colour assignment that best
+ * matches the reference palette up to a global illuminant offset. Uses only
+ * the fact that a cube has six well-separated sticker colours, not the
+ * decoder's output, so a consistent misread cannot confirm itself.
+ */
+export function clusterColours(analyses: readonly FrameAnalysis[], reference: readonly (readonly number[])[], offset: readonly number[]): (ColourGaussian | null)[] {
+  const xs: number[][] = []
+  for (const a of analyses) {
+    if (a.obs.quality < 0.9) continue
+    for (let k = 0; k < a.obs.facelets.length; k++) xs.push([a.features[k * 3]!, a.features[k * 3 + 1]!, a.features[k * 3 + 2]!])
+  }
+  if (xs.length < 60) return []
+  // brightness varies with shading; cluster on chroma, with brightness lightly weighted
+  const w = [1, 1, 0.5]
+  const d2 = (x: readonly number[], c: readonly number[]) => w.reduce((s, wk, k) => s + wk * (x[k]! - c[k]!) ** 2, 0)
+  let cent = reference.map((r) => [r[0]! + offset[0]!, r[1]! + offset[1]!, r[2]!])
+  let assign = new Int32Array(xs.length)
+  for (let it = 0; it < 20; it++) {
+    let changed = 0
+    xs.forEach((x, i) => {
+      let b = 0, bd = Infinity
+      cent.forEach((c, k) => { const d = d2(x, c); if (d < bd) { bd = d; b = k } })
+      if (assign[i] !== b) changed++
+      assign[i] = b
+    })
+    cent = cent.map((c, k) => {
+      const mem = xs.filter((_, i) => assign[i] === k)
+      return mem.length ? [0, 1, 2].map((q) => mem.reduce((s, x) => s + x[q]!, 0) / mem.length) : c
+    })
+    if (!changed) break
+  }
+  // cluster -> colour id: best permutation with a fitted chroma offset
+  let best = PERMS6[0]!, bestCost = Infinity
+  for (const p of PERMS6) {
+    const o = [0, 1].map((q) => cent.reduce((s, c, k) => s + c[q]! - reference[p[k]!]![q]!, 0) / NUM_COLORS)
+    const cost = cent.reduce((s, c, k) => {
+      const r = reference[p[k]!]!
+      return s + (c[0]! - r[0]! - o[0]!) ** 2 + (c[1]! - r[1]! - o[1]!) ** 2
+    }, 0)
+    if (cost < bestCost) { bestCost = cost; best = p }
+  }
+  const out: (ColourGaussian | null)[] = new Array(NUM_COLORS).fill(null)
+  for (let k = 0; k < NUM_COLORS; k++) out[best[k]!] = gaussianFrom(xs.filter((_, i) => assign[i] === k))
+  return out
+}
+
+export interface DecodeVideoColourOptions {
+  /**
+   * The tracker's colour model (reference palette + illuminant offset). When
+   * given, colours are calibrated for this video by clustering before decoding.
+   */
+  colourModel?: { reference: readonly (readonly number[])[]; offset: readonly number[] }
+}
+
+export function decodeVideo(analyses: readonly FrameAnalysis[], opts: VideoDecodeOptions & DecodeVideoColourOptions = {}): VideoDecodeResult {
   const run = (obs: FrameObservation[]) =>
     opts.initial
       ? decode(obs, { ...opts.decode, initial: opts.initial, final: opts.final === undefined ? 'solved' : opts.final })
       : decodeBackward(obs, { ...opts.decode, final: SOLVED })
   let obs = analyses.map((a) => a.obs)
-  let r = run(obs)
   let colours: (ColourGaussian | null)[] = []
-  const iters = opts.iterations ?? 2
+  if (opts.colourModel) {
+    const c0 = clusterColours(analyses, opts.colourModel.reference, opts.colourModel.offset)
+    if (c0.length && c0.every(Boolean)) {
+      colours = c0
+      obs = reweight(analyses, colours)
+    }
+  }
+  let r = run(obs)
+  // decoder-labelled EM refinement is off by default: measured to hurt, as a
+  // consistent misread can confirm itself through the decoded states
+  const iters = opts.iterations ?? 0
   let passes = 1
   for (let it = 0; it < iters; it++) {
     colours = fitColours(analyses, r)
