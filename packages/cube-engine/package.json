@@ -1,0 +1,8 @@
+{
+  "name": "@pivot/cube-engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Framework-independent 3x3 cube state, notation, moves, rotations and validation.",
+  "exports": { ".": "./src/index.ts" }
+}
