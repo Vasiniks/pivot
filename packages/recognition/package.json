@@ -1,0 +1,9 @@
+{
+  "name": "@pivot/recognition",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Move recognition core: frame observations, multi-hypothesis move decoder, synthetic evaluation and accuracy metrics. Framework-independent.",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": { "@pivot/cube-engine": "*" }
+}

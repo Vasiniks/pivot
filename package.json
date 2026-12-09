@@ -11,7 +11,8 @@
     "build": "npm run build -w @pivot/web",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc -p packages/cube-engine && tsc -p packages/solve-model && tsc -p packages/analytics"
+    "typecheck": "tsc -p packages/cube-engine && tsc -p packages/solve-model && tsc -p packages/analytics && tsc -p packages/solver && tsc -p packages/recognition && tsc -b apps/web",
+    "eval:decoder": "node scripts/eval-decoder.ts"
   },
   "devDependencies": {
     "typescript": "~7.0.2",

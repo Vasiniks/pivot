@@ -66,12 +66,11 @@ const LOWER_WIDE: Record<string, WideFamily> = { u: 'Uw', d: 'Dw', r: 'Rw', l: '
 const ALL_FAMILIES = new Set<string>([...FACE_FAMILIES, ...WIDE_FAMILIES, ...SLICE_FAMILIES, ...ROTATION_FAMILIES])
 
 export class NotationError extends Error {
-  constructor(
-    message: string,
-    readonly position: number,
-  ) {
+  readonly position: number
+  constructor(message: string, position: number) {
     super(message)
     this.name = 'NotationError'
+    this.position = position
   }
 }
 

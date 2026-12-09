@@ -1,0 +1,14 @@
+{
+  "name": "@pivot/solver",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Deterministic CFOP analysis: optimal cross solver and verified OLL/PLL case dataset. Framework-independent.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./cross": "./src/cross.ts"
+  },
+  "dependencies": {
+    "@pivot/cube-engine": "*"
+  }
+}

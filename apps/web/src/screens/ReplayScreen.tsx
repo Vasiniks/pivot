@@ -13,6 +13,7 @@ import { confidenceSummary, findPauses, segmentCfop, tpsSummary, turningConsiste
 import { CubeView } from '../ui/CubeView.tsx'
 import { SolveTrack } from '../ui/SolveTrack.tsx'
 import { StageSplits } from '../ui/StageSplits.tsx'
+import { CrossAnalysis } from '../ui/CrossAnalysis.tsx'
 import { VideoPane, type VideoPaneHandle } from '../ui/VideoPane.tsx'
 import { loadSession, saveSession } from '../storage/db.ts'
 import { formatDate, formatTime, formatTps } from '../lib/format.ts'
@@ -217,8 +218,9 @@ function Replay({ session, onChange }: { session: SolveSession; onChange: (s: So
             <div><dt>Recognised moves</dt><dd>{conf.recognised}</dd></div>
             <div><dt>Corrections</dt><dd>{session.corrections.length}</dd></div>
           </dl>
+          <CrossAnalysis rec={rec} seg={seg} />
           <p className="replay-analysis-note t-dim">
-            Solution analysis (alternative crosses, F2L insertions, OLL/PLL algorithms) is not built yet.
+            F2L, OLL and PLL analysis is not built yet.
           </p>
         </div>
       </div>

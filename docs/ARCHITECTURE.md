@@ -20,9 +20,9 @@ and explain how it could have been better. Everything runs locally.
 ```
 packages/
   cube-engine/   facelet state, notation, moves, rotations, orientation, validation  [done]
-  solve-model/   event types, solve record, reconstruction (events -> states)      [next]
-  analytics/     TPS, pauses, consistency, CFOP segmentation
-  solver/        cross / x-cross IDA*, F2L, OLL/PLL recognition, alternatives
+  solve-model/   event types, solve record, corrections, reconstruction, wire format [done]
+  analytics/     TPS, rolling TPS, pauses, consistency, CFOP segmentation, averages [done]
+  solver/        optimal cross [done]; OLL/PLL dataset [in progress]; x-cross, F2L, LL analysis [todo]
 apps/
   web/           Vite + React UI: vision, recording, replay, storage, 3D view
     src/vision/      camera, calibration, sticker sampling, tracking (workers)
@@ -90,9 +90,21 @@ manual/corrected event stream is what analytics use.
 
 ## Roadmap status
 
-- Phase 1 — Foundation: architecture ✅, cube engine ✅, design system, 3D cube, manual input.
-- Phase 2 — Camera & recording.
-- Phase 3 — Recognition (data collection pipeline first).
-- Phase 4 — Live analytics & replay.
-- Phase 5 — Solution analysis.
-- Phase 6 — Competitive platform (not started; core packages kept server-importable).
+- Phase 1 — Foundation: ✅ architecture, cube engine, design system, 3D cube, keyboard move input, validation.
+- Phase 2 — Camera & recording: ✅ camera access + errors, measured frame timing, lighting check,
+  centre-calibrated colour reading, chunked recording with recovery, timed webcam solves.
+  ⏳ full six-face state scan; flash-test measurement of video/event alignment.
+- Phase 3 — Recognition: ⛔ not started. Live move recognition is labelled unavailable in the app.
+  Next step is the data pipeline (smart-cube-labelled webcam recordings), not a model.
+- Phase 4 — Live analytics & replay: ✅ live TPS/turns/rotations/gap variation/CFOP splits, solve track,
+  synchronised replay (video, 3D, notation, track), stepping, speed, scrub, corrections, local persistence.
+- Phase 5 — Solution analysis: ✅ optimal cross with alternatives (worker). ⏳ x-cross, F2L, OLL/PLL
+  recognition and alternatives, human-execution model.
+- Phase 6 — Competitive platform: not started; core packages are framework-free and server-importable.
+
+## Known limitations
+
+- Webcam solves have no move events until the user enters them in replay (no recognition yet).
+- Video media time 0 is assumed to equal session time 0; encoder start-up offset is not yet measured.
+- Chrome WebM recordings lack duration/cues; seeking works but the native duration may read as unknown.
+- Scrambles are random-move, not WCA random-state.

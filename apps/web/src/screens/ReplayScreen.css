@@ -48,3 +48,13 @@
   .replay-video, .replay-cube { height: 44vh; }
   .replay-lower { grid-template-columns: 1fr; }
 }
+
+.analysis { border-top: 1px solid var(--alu-3); padding-top: var(--s-3); font-size: var(--t-sm); }
+.analysis-title { margin: 0 0 var(--s-2); font-weight: 600; text-transform: none; }
+.analysis-title::first-letter { text-transform: uppercase; }
+.analysis-compare { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-3); margin: 0; }
+.analysis-compare dt { font-size: var(--t-xs); color: var(--graphite-1); font-stretch: 75%; }
+.analysis-compare dd { margin: 0; font-size: var(--t-lg); font-weight: 600; }
+.analysis-verdict { margin: var(--s-2) 0; }
+.analysis-solutions { margin: 0; padding-left: 1.4em; font-size: var(--t-md); word-spacing: 0.12em; }
+.analysis-note { font-size: var(--t-sm); margin: var(--s-2) 0 0; }
