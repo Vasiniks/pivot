@@ -14,7 +14,8 @@ const H_STAGE = 18
 const H_TURN = 34
 const H_ROT = 24
 const H_AXIS = 18
-const PAD_X = 12
+const PAD_L = 58
+const PAD_R = 12
 
 const STAGE_LABEL: Record<string, string> = {
   cross: 'Cross', f2l1: 'Pair 1', f2l2: 'Pair 2', f2l3: 'Pair 3', f2l4: 'Pair 4', oll: 'OLL', pll: 'PLL',
@@ -44,8 +45,8 @@ export function SolveTrack({ session, segmentation, start, end, playhead, select
   }, [])
 
   const span = Math.max(1, end - start)
-  const x = (t: number) => PAD_X + ((t - start) / span) * (width - 2 * PAD_X)
-  const tFromX = (px: number) => start + ((px - PAD_X) / (width - 2 * PAD_X)) * span
+  const x = (t: number) => PAD_L + ((t - start) / span) * (width - PAD_L - PAD_R)
+  const tFromX = (px: number) => start + ((px - PAD_L) / (width - PAD_L - PAD_R)) * span
 
   const series = useMemo(() => tpsSeries({ ...session, timing: { ...session.timing, solveStart: start, solveEnd: end } }, 1000, Math.max(16, span / 300)), [session, start, end, span])
   const maxTps = Math.max(4, ...series.map((p) => p.tps))
@@ -64,7 +65,7 @@ export function SolveTrack({ session, segmentation, start, end, playhead, select
 
   // label density: only label turns if there is room
   const turnCount = session.events.filter((e) => e.type === 'turn').length
-  const labelTurns = (width - 2 * PAD_X) / Math.max(1, turnCount) > 18
+  const labelTurns = (width - PAD_L - PAD_R) / Math.max(1, turnCount) > 18
 
   const ticks = useMemo(() => {
     const step = [500, 1000, 2000, 5000, 10000, 30000, 60000].find((s) => span / s <= 12) ?? 120000
@@ -99,8 +100,9 @@ export function SolveTrack({ session, segmentation, start, end, playhead, select
         {/* lanes */}
         <rect className="track-lane" x={0} y={yTurn} width={width} height={H_TURN} />
         <rect className="track-lane track-lane-rot" x={0} y={yRot} width={width} height={H_ROT} />
-        <text className="track-lane-label" x={4} y={yTurn + 11}>turns</text>
-        <text className="track-lane-label" x={4} y={yRot + 11}>rotations</text>
+        <text className="track-lane-label" x={6} y={yTurn + H_TURN / 2 + 3}>Turns</text>
+        <text className="track-lane-label" x={6} y={yRot + H_ROT / 2 + 3}>Rotations</text>
+        <text className="track-lane-label" x={6} y={H_TPS / 2}>TPS</text>
 
         {/* pauses */}
         {pauses.map((p, i) => (

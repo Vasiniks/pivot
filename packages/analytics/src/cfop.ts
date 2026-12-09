@@ -180,7 +180,7 @@ export function segmentCfop(
     crossColor,
     stages,
     complete: isSolved(states[states.length - 1]!),
-    xcross: Number.isFinite(completion[0]!) && completion[0] === completion[1],
+    xcross: Number.isFinite(completion[0]!) && completion[0] === completion[1] && completion[1]! < completion[6]!,
   }
 }
 

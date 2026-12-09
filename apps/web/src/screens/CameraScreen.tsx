@@ -5,6 +5,7 @@ import { startRecording, pickMimeType, type RecorderHandle } from '../recording/
 import { watchFrames, type FrameStats } from '../vision/frameStats.ts'
 import { classify, meanLuma, nominalReferences, rgbToLab, sampleGrid, type References } from '../vision/color.ts'
 import { saveSession } from '../storage/db.ts'
+import { isTypingTarget } from '../lib/keymap.ts'
 import { formatTime } from '../lib/format.ts'
 import { navigate } from '../lib/router.ts'
 import './CameraScreen.css'
@@ -159,7 +160,7 @@ export function CameraScreen() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).closest('input, textarea, select, button')) return
+      if (isTypingTarget(e.target, 'input, textarea, select, button')) return
       if (e.key === ' ') {
         e.preventDefault()
         if (phase === 'preview' || phase === 'saved') void beginAttempt()

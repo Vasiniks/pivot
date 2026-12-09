@@ -20,7 +20,7 @@
 .solve-time { display: block; font-size: var(--t-timer); line-height: 1; }
 .solve-time[data-warn='true'] { color: var(--amber); }
 .solve-time[data-dnf='true'] { color: var(--graphite-1); }
-.solve-hint { margin: var(--s-3) 0 0; color: var(--graphite-2); font-size: var(--t-sm); max-width: 46ch; }
+.solve-hint { line-height: 2.1; margin: var(--s-3) 0 0; color: var(--graphite-2); font-size: var(--t-sm); max-width: 46ch; }
 
 .solve-stats { display: grid; grid-template-columns: repeat(5, auto); justify-content: start; gap: var(--s-5); margin: 0; }
 .solve-stats dt { font-size: var(--t-xs); color: var(--graphite-1); font-stretch: 75%; }

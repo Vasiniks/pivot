@@ -16,6 +16,7 @@ import { StageSplits } from '../ui/StageSplits.tsx'
 import { VideoPane, type VideoPaneHandle } from '../ui/VideoPane.tsx'
 import { loadSession, saveSession } from '../storage/db.ts'
 import { formatDate, formatTime, formatTps } from '../lib/format.ts'
+import { isTypingTarget } from '../lib/keymap.ts'
 import './ReplayScreen.css'
 
 type View = 'both' | '3d' | 'video'
@@ -104,7 +105,7 @@ function Replay({ session, onChange }: { session: SolveSession; onChange: (s: So
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).closest('input, textarea, select')) return
+      if (isTypingTarget(e.target, 'input, textarea, select')) return
       if (e.key === ' ') { e.preventDefault(); setPlaying((p) => !p) }
       else if (e.key === 'ArrowRight') { e.preventDefault(); stepTo(index + 1) }
       else if (e.key === 'ArrowLeft') { e.preventDefault(); stepTo(index - 1) }

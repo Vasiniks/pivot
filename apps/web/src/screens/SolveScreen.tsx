@@ -21,7 +21,7 @@ import { segmentCfop, tpsSummary, turningConsistency } from '@pivot/analytics'
 import { CubeView } from '../ui/CubeView.tsx'
 import { SolveTrack } from '../ui/SolveTrack.tsx'
 import { StageSplits } from '../ui/StageSplits.tsx'
-import { KEYMAP, KEY_GROUPS } from '../lib/keymap.ts'
+import { KEYMAP, KEY_GROUPS, isTypingTarget } from '../lib/keymap.ts'
 import { formatTime, formatTps } from '../lib/format.ts'
 import { saveSession } from '../storage/db.ts'
 import { navigate } from '../lib/router.ts'
@@ -124,7 +124,7 @@ export function SolveScreen() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return
-      if ((e.target as HTMLElement).closest('input, textarea, select, button')) return
+      if (isTypingTarget(e.target, 'input, textarea, select, button')) return
       const p = phaseRef.current
       if (e.key === ' ') {
         e.preventDefault()

@@ -147,7 +147,7 @@ export function CubeView({ state, animate = null, animMs = 140, highlightFacelet
     <div className={className} role="img" aria-label={label ?? 'Reconstructed cube'} style={{ width: '100%', height: '100%' }}>
       <Canvas
         frameloop="demand"
-        camera={{ position: [4.4, 3.6, 5.6], fov: 32 }}
+        camera={{ position: [7.4, 6.0, 9.3], fov: 28 }}
         dpr={[1, 2]}
         gl={{ antialias: true }}
       >

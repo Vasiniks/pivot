@@ -36,3 +36,8 @@ export const KEY_GROUPS: { label: string; keys: string[] }[] = [
   { label: 'y', keys: [';', 'a'] },
   { label: 'z', keys: ['p', 'q'] },
 ]
+
+/** True when a key event is aimed at a text field or control that should keep the key. */
+export function isTypingTarget(target: EventTarget | null, selector = 'input, textarea, select, button'): boolean {
+  return target instanceof Element && target.closest(selector) !== null
+}
