@@ -70,3 +70,16 @@ describe('decoder on synthetic observations', () => {
     expect(rep.moveAccuracy).toBeGreaterThan(0.95)
   })
 })
+
+describe('canonical comparison', () => {
+  it('treats turns around rotations and commuting swaps as equal', async () => {
+    const { compareCanonical } = await import('../src/index.ts')
+    const tm = (alg: string) => parseAlg(alg).map((move, i) => ({ move, t: i * 100 }))
+    // R after a y is the B layer in the starting frame, so it differs from a plain R
+    expect(compareCanonical(tm("y F' R"), tm("R' y R")).moveAccuracy).toBe(1)
+    expect(compareCanonical(tm("y F' R"), tm("R' R")).moveAccuracy).toBe(0.5)
+    expect(compareCanonical(tm("y F'"), tm("R' y")).moveAccuracy).toBe(1)
+    expect(compareCanonical(tm("U D' R"), tm("D' U R")).moveAccuracy).toBe(1)
+    expect(compareCanonical(tm('U R'), tm('R U')).moveAccuracy).toBeLessThan(1)
+  })
+})

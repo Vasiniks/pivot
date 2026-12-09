@@ -4,7 +4,7 @@
  * These numbers measure the decoder only, not the vision front end.
  */
 import { SOLVED, applyAlg, invertAlg, parseAlg, randomMoveScramble, seededRandom, statesEqual, type Move } from '@pivot/cube-engine'
-import { compareMoves, decode, decodeBackward, simulate, stateAgreement, type SimConfig } from '@pivot/recognition'
+import { compareCanonical, compareMoves, decode, decodeBackward, simulate, stateAgreement, type SimConfig } from '@pivot/recognition'
 
 const FAMS = ['U', 'D', 'R', 'L', 'F', 'B'] as const
 const PROBE = applyAlg(SOLVED, randomMoveScramble(30, seededRandom(99)))
@@ -46,10 +46,10 @@ const rows: Row[] = [
   { label: '5 TPS, no pose evidence', cfg: { poseEvidence: false } },
 ]
 const N = Number(process.env.N ?? 12)
-const lines = ['| Condition | Mode | Move accuracy | Exact sequences | Missed | Inserted | Substituted | Time error (ms) | State agreement |', '|---|---|---|---|---|---|---|---|---|']
+const lines = ['| Condition | Mode | Layer-turn accuracy (canonical) | Strict move accuracy | Exact sequences | Missed | Inserted | Substituted | Time error (ms) | State agreement |', '|---|---|---|---|---|---|---|---|---|---|']
 for (const row of rows) {
   for (const mode of ['scramble known', 'scramble unknown (backward)'] as const) {
-    let acc = 0, exact = 0, missed = 0, ins = 0, sub = 0, terr = 0, tn = 0, agree = 0
+    let canon = 0, acc = 0, exact = 0, missed = 0, ins = 0, sub = 0, terr = 0, tn = 0, agree = 0
     for (let i = 1; i <= N; i++) {
       const { scramble, solution, held } = solveCase(i)
       const sim = simulate(held, solution, { seed: i, ...row.cfg })
@@ -58,6 +58,7 @@ for (const row of rows) {
         : decodeBackward(sim.obs, {})
       const rep = compareMoves(sim.truth, r.events)
       acc += rep.moveAccuracy
+      canon += compareCanonical(sim.truth, r.events).moveAccuracy
       exact += rep.sequenceExact ? 1 : 0
       missed += rep.missed
       ins += rep.inserted
@@ -65,7 +66,7 @@ for (const row of rows) {
       if (rep.meanTimeErrorMs != null) { terr += rep.meanTimeErrorMs; tn++ }
       agree += stateAgreement(r.initialState, r.events, sim.states, sim.inMotion)
     }
-    lines.push(`| ${row.label} | ${mode} | ${(100 * acc / N).toFixed(1)}% | ${exact}/${N} | ${missed} | ${ins} | ${sub} | ${(terr / Math.max(1, tn)).toFixed(0)} | ${(100 * agree / N).toFixed(1)}% |`)
+    lines.push(`| ${row.label} | ${mode} | ${(100 * canon / N).toFixed(1)}% | ${(100 * acc / N).toFixed(1)}% | ${exact}/${N} | ${missed} | ${ins} | ${sub} | ${(terr / Math.max(1, tn)).toFixed(0)} | ${(100 * agree / N).toFixed(1)}% |`)
     console.error(lines.at(-1))
   }
 }

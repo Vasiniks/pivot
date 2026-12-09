@@ -1,4 +1,4 @@
-import { applyMove, statesEqual, type CubeState, type Move } from '@pivot/cube-engine'
+import { SOLVED, applyAlg, applyMove, familyAxis, moveKind, statesEqual, type CubeState, type Move } from '@pivot/cube-engine'
 
 /*
  * Recognition accuracy metrics (the ones the spec asks for): sequence-level
@@ -102,4 +102,52 @@ export function stateAgreement(
     if (statesEqual(s, trueStates[f]!)) agree++
   }
   return counted ? agree / counted : 1
+}
+
+// ── canonical comparison ────────────────────────────────────────────────
+// A face turn written after a whole-cube rotation is the same physical action
+// as a differently-lettered turn before it, and adjacent turns on the same
+// axis commute. The canonical form rewrites every layer turn into the
+// starting frame, drops rotations (counted separately) and sorts runs of
+// consecutive same-axis turns, so only genuinely different physical actions
+// count as errors.
+
+const PROBE_STATE = applyAlg(SOLVED, "R U2 F' L D B2 R' U F2 D' L2 B U' R2 F D2 L' B'")
+
+function toStartFrame(m: Move, rotationsSoFar: readonly Move[]): Move {
+  if (!rotationsSoFar.length) return m
+  // find m0 with: rotations then m  ==  m0 then rotations
+  const target = applyAlg(PROBE_STATE, [...rotationsSoFar, m])
+  for (const family of CANDIDATE_FAMILIES) {
+    const c: Move = { family, amount: m.amount }
+    if (statesEqual(applyAlg(PROBE_STATE, [c, ...rotationsSoFar]), target)) return c
+  }
+  return m
+}
+const CANDIDATE_FAMILIES = ['U', 'D', 'R', 'L', 'F', 'B', 'M', 'E', 'S', 'Uw', 'Dw', 'Rw', 'Lw', 'Fw', 'Bw'] as const
+
+export function canonicalize<T extends TimedMove>(moves: readonly T[]): { turns: T[]; rotations: number } {
+  const rots: Move[] = []
+  const turns: T[] = []
+  for (const e of moves) {
+    if (moveKind(e.move.family) === 'rotation') rots.push(e.move)
+    else turns.push({ ...e, move: toStartFrame(e.move, rots) })
+  }
+  // sort runs of consecutive same-axis turns (they commute)
+  const axis = (m: Move) => familyAxis(m.family).axis
+  for (let i = 0; i < turns.length; ) {
+    let j = i + 1
+    while (j < turns.length && axis(turns[j]!.move) === axis(turns[i]!.move)) j++
+    const run = turns.slice(i, j).sort((a, b) => (a.move.family < b.move.family ? -1 : a.move.family > b.move.family ? 1 : 0))
+    turns.splice(i, j - i, ...run)
+    i = j
+  }
+  return { turns, rotations: rots.length }
+}
+
+/** Accuracy on physical layer turns (canonical form), plus rotation counts. */
+export function compareCanonical(truth: readonly TimedMove[], decoded: readonly TimedMove[]) {
+  const a = canonicalize(truth)
+  const b = canonicalize(decoded)
+  return { ...compareMoves(a.turns, b.turns), truthRotations: a.rotations, decodedRotations: b.rotations }
 }
