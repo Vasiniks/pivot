@@ -1,4 +1,4 @@
-import { downscale, rgbToLab, type RGBAImage } from './image.ts'
+import { crop, downscale, rgbToLab, type RGBAImage, type Rect } from './image.ts'
 
 /*
  * Sticker candidates: connected regions of near-uniform colour whose shape is
@@ -29,7 +29,7 @@ export interface Blob {
 }
 
 export interface SegmentOptions {
-  /** Working width; frames are box-downscaled by an integer factor to at most this. */
+  /** Working width; frames are box-downscaled by an integer factor to at most this (default 480). */
   maxWidth?: number
   /** Max Lab distance between neighbouring pixels in the same region. */
   joinDeltaE?: number
@@ -60,8 +60,17 @@ class UnionFind {
   }
 }
 
+/** Blobs inside a region of interest, in full-image coordinates. */
+export function findBlobsIn(img: RGBAImage, roi: Rect | null, opts: SegmentOptions = {}): Blob[] {
+  if (!roi) return findBlobs(img, opts)
+  const x0 = Math.max(0, Math.floor(roi.x)), y0 = Math.max(0, Math.floor(roi.y))
+  const sub = crop(img, roi)
+  // area bounds are relative to the processed region
+  return findBlobs(sub, { ...opts, maxAreaFrac: opts.maxAreaFrac ?? 0.08 }).map((b) => ({ ...b, cx: b.cx + x0, cy: b.cy + y0 }))
+}
+
 export function findBlobs(img: RGBAImage, opts: SegmentOptions = {}): Blob[] {
-  const factor = Math.max(1, Math.ceil(img.width / (opts.maxWidth ?? 360)))
+  const factor = Math.max(1, Math.ceil(img.width / (opts.maxWidth ?? 480)))
   const small = downscale(img, factor)
   const { width: w, height: h } = small
   const n = w * h

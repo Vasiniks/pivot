@@ -1,11 +1,12 @@
 import { FACELETS, type Vec3 } from '@pivot/cube-engine'
 import type { FrameObservation } from '@pivot/recognition'
 import { ColourModel, colourFeature, type ColourModelOptions, type Feature } from './colour.ts'
-import type { RGBAImage } from './image.ts'
+import type { RGBAImage, Rect } from './image.ts'
 import { findLattices, type Lattice } from './lattice.ts'
 import { cross, dot, matMul, matVec, rotationAngle, transpose, type Mat3 } from './math.ts'
-import { CUBE_SYMMETRIES, alignTo, decomposeFace, faceAgreement, focalFromHomography, gridPoint, jacobianAtCentre, orthonormalize, projectPoint, refineBody, type FaceAxes, type FaceFrame } from './pose.ts'
-import { findBlobs, type SegmentOptions } from './segment.ts'
+import { CUBE_SYMMETRIES, alignTo, decomposeFace, faceAgreement, focalFromHomography, gridPoint, jacobianAtCentre, orthonormalize, projectPoint, refineBody, type Camera, type FaceAxes, type FaceFrame } from './pose.ts'
+import { findBlobs, findBlobsIn, type SegmentOptions } from './segment.ts'
+import { sampleFacelets } from './sample.ts'
 
 /*
  * Per-frame cube tracking: sticker lattices anywhere in the frame -> face
@@ -27,6 +28,8 @@ export interface TrackerOptions {
   tiltDeg?: number
   /** Angle margin (degrees) by which another orientation must fit better before relabelling. */
   relabelMarginDeg?: number
+  /** Read facelets from the projected cube model where no sticker blob was found (default on). */
+  modelSampling?: boolean
 }
 
 export interface TrackedFace {
@@ -51,6 +54,10 @@ export interface FrameAnalysis {
   cells: { facelet: number; x: number; y: number }[]
   /** colour feature per observed facelet (3 per entry, parallel to obs.facelets; see colourFeature) */
   features: Float32Array
+  /** 1 where the facelet was read from the projected cube model rather than a detected sticker */
+  modelRead: Uint8Array
+  /** region processed this frame (null = full frame) */
+  roi: Rect | null
   focal: number
   angularSpeed: number | null
 }
@@ -109,8 +116,9 @@ export class CubeTracker {
   }
 
   private centre: { c: Vec3; t: number } | null = null
+  private frameNo = -1
 
-  private resolveShifts(faces: TrackedFace[], B: Mat3, cam: { width: number; height: number; focal: number }, t: number) {
+  private resolveShifts(faces: TrackedFace[], B: Mat3, cam: Camera, t: number) {
     const span = (f: TrackedFace) => {
       const is = new Set<number>(), js = new Set<number>()
       f.lattice.cells.forEach((c, k) => { if (c) { is.add((k % 3) - 1); js.add(Math.floor(k / 3) - 1) } })
@@ -155,6 +163,45 @@ export class CubeTracker {
         }
       if ((best[0] || best[1]) && bd < 0.5 && d0 - bd > 0.4) f.shift = best
     }
+    this.updateCentre(faces, B, cam, t, normalOf)
+  }
+
+  /** Cube centre (camera space) from every placed face, weighted by its cell count. */
+  private updateCentre(faces: TrackedFace[], B: Mat3, cam: Camera, t: number, normalOf: (f: TrackedFace) => Vec3) {
+    let w = 0
+    const c = [0, 0, 0]
+    for (const f of faces) {
+      const { P } = gridPoint(f.lattice.H, B, f.bi!, f.bj!, cam)
+      const n = normalOf(f)
+      const ui = matVec(B, f.bi!), uj = matVec(B, f.bj!)
+      const [di, dj] = f.shift ?? [0, 0]
+      for (let k = 0; k < 3; k++) c[k]! += f.lattice.count * (P[k]! - 1.5 * n[k]! - di * ui[k]! - dj * uj[k]!)
+      w += f.lattice.count
+    }
+    if (w) this.centre = { c: [c[0]! / w, c[1]! / w, c[2]! / w], t }
+  }
+
+  /** Region around the last known cube, or null for a full-frame scan. */
+  private roiFor(img: RGBAImage, t: number): Rect | null {
+    this.frameNo++
+    if (!this.centre || !this.body || t - this.centre.t > 300 || this.frameNo % 20 === 0) return null
+    const cam = { width: img.width, height: img.height, focal: this.focalFor(img) }
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+    for (const sx of [-1, 1])
+      for (const sy of [-1, 1])
+        for (const sz of [-1, 1]) {
+          const d = matVec(this.body, [1.5 * sx, 1.5 * sy, 1.5 * sz])
+          const P: Vec3 = [this.centre.c[0] + d[0], this.centre.c[1] + d[1], this.centre.c[2] + d[2]]
+          if (P[2] >= -0.5) return null
+          const [x, y] = projectPoint(P, cam)
+          x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y)
+        }
+    const mw = 0.45 * (x1 - x0), mh = 0.45 * (y1 - y0)
+    const r = { x: Math.max(0, x0 - mw), y: Math.max(0, y0 - mh), width: 0, height: 0 }
+    r.width = Math.min(img.width, x1 + mw) - r.x
+    r.height = Math.min(img.height, y1 + mh) - r.y
+    if (r.width <= 8 || r.height <= 8 || r.width * r.height > 0.5 * img.width * img.height) return null
+    return r
   }
 
   focalFor(img: { width: number; height: number }): number {
@@ -165,8 +212,13 @@ export class CubeTracker {
   }
 
   process(img: RGBAImage, t: number): FrameAnalysis {
-    const blobs = findBlobs(img, this.opts.segment)
-    const lattices = findLattices(blobs)
+    const roi = this.roiFor(img, t)
+    let blobs = findBlobsIn(img, roi, this.opts.segment)
+    let lattices = findLattices(blobs)
+    if (roi && !lattices.length) {
+      blobs = findBlobs(img, this.opts.segment)
+      lattices = findLattices(blobs)
+    }
     for (const l of lattices) {
       const f = focalFromHomography(l.H, img)
       if (f && l.count >= 7) {
@@ -305,6 +357,7 @@ export class CubeTracker {
     const facelets: number[] = []
     const samples: Feature[] = []
     const cells: FrameAnalysis['cells'] = []
+    const modelRead: number[] = []
     let quality = 0
     if (view) {
       const toView = (v: Vec3): Vec3 => [dot(v, view!.R), dot(v, view!.U), dot(v, view!.F)]
@@ -346,6 +399,7 @@ export class CubeTracker {
             facelets.push(idx)
             samples.push(colourFeature(blob.r, blob.g, blob.bl))
             cells.push({ facelet: idx, x: blob.cx, y: blob.cy })
+            modelRead.push(0)
             consistentCells++
           }
       }
@@ -356,10 +410,32 @@ export class CubeTracker {
       quality = Math.min(1, consistentCells / 12) * Math.min(1, consistentCells / (0.9 * expected)) * (moving ? 0.4 : 1)
       this.recentCounts.push(consistentCells)
       if (this.recentCounts.length > 12) this.recentCounts.shift()
+
+      // model-based reads for facelets no blob covered (merged same-colour
+      // pieces on stickerless cubes, stickers seen at an angle); skipped while
+      // a layer is visibly moving
+      const centre = this.centre && this.centre.t === t ? this.centre.c : null
+      if (centre && quality >= 0.6 && this.opts.modelSampling !== false) {
+        const V = matMul(body!, this.label!)
+        for (const sm of sampleFacelets(img, V, centre, cam)) {
+          if (seen.has(sm.facelet)) continue
+          const x = colourFeature(sm.r, sm.g, sm.b)
+          if (!this.colour.plausible(x)) continue
+          seen.add(sm.facelet)
+          facelets.push(sm.facelet)
+          samples.push(x)
+          cells.push({ facelet: sm.facelet, x: sm.x, y: sm.y })
+          modelRead.push(1)
+        }
+      }
     }
-    if (quality >= 0.4) this.colour.update(samples)
+    if (quality >= 0.4) this.colour.update(samples.filter((_, k) => !modelRead[k]))
     const probs = new Float32Array(facelets.length * 6)
-    samples.forEach((x, k) => this.colour.probs(x, probs, k * 6))
+    samples.forEach((x, k) => {
+      this.colour.probs(x, probs, k * 6)
+      // model reads are less certain than verified sticker blobs
+      if (modelRead[k]) for (let c = 0; c < 6; c++) probs[k * 6 + c] = 0.75 * probs[k * 6 + c]! + 0.25 / 6
+    })
 
     const obs: FrameObservation = {
       t,
@@ -370,6 +446,6 @@ export class CubeTracker {
     }
     const features = new Float32Array(samples.length * 3)
     samples.forEach((x, k) => features.set(x, k * 3))
-    return { obs, faces, body, view, cells, features, focal: cam.focal, angularSpeed }
+    return { obs, faces, body, view, cells, features, modelRead: Uint8Array.from(modelRead), roi, focal: cam.focal, angularSpeed }
   }
 }

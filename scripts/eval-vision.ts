@@ -18,6 +18,8 @@ const rows0: { label: string; cfg: Partial<SyntheticVideoConfig> }[] = [
   { label: '7 TPS', cfg: { tps: 7, turnMs: 95 } },
   { label: 'dim warm light, blur 1', cfg: { render: { tint: [1.1, 0.95, 0.7], blur: 1, noise: 9 }, } },
   { label: 'steep view (pitch 0.8), more wobble', cfg: { pitch: 0.8, wobble: 0.15 } },
+  { label: 'stickerless (thin dark seams)', cfg: { render: { stickerScale: 0.95, bodyColor: [40, 40, 44] } } },
+  { label: 'small cube in a wide frame (960px, distance 30)', cfg: { width: 960, height: 540, distance: 30 } },
 ]
 const rows = ONLY ? rows0.filter((r) => r.label.startsWith(ONLY)) : rows0
 const FIRST = Number(process.env.FIRST ?? 1)
@@ -27,7 +29,7 @@ for (const row of rows) {
   let tracked = 0, frames = 0, ms = 0
   for (let i = FIRST; i < FIRST + N; i++) {
     const { scramble, solution, held } = solveCase(i)
-    const video = syntheticVideo(held, solution, { seed: i, width: WIDTH, height: Math.round(WIDTH * 0.75), ...row.cfg })
+    const video = syntheticVideo(held, solution, { seed: i, width: WIDTH, height: Math.round(WIDTH * 0.75), ...row.cfg, render: { ...row.cfg.render } })
     const tracker = new CubeTracker()
     const analyses: FrameAnalysis[] = []
     const t0 = performance.now()

@@ -80,6 +80,13 @@ export class ColourModel {
     for (let k = 0; k < NUM_COLORS; k++) out[offset + k] = out[offset + k]! / sum
   }
 
+  /** Whether a sample is near any sticker colour (rejects skin, glare, background). */
+  plausible(x: Feature, maxSigmas = 2.5): boolean {
+    let min = Infinity
+    for (let k = 0; k < NUM_COLORS; k++) min = Math.min(min, this.dist2(x, k))
+    return Math.sqrt(min) < maxSigmas * this.sigma
+  }
+
   /** Estimate the illuminant offset from a frame's samples (trimmed, iterative). */
   update(samples: readonly Feature[]) {
     if (samples.length < 6) return

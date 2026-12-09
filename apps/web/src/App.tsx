@@ -2,12 +2,14 @@ import { SolveScreen } from './screens/SolveScreen.tsx'
 import { HistoryScreen } from './screens/HistoryScreen.tsx'
 import { ReplayScreen } from './screens/ReplayScreen.tsx'
 import { CameraScreen } from './screens/CameraScreen.tsx'
+import { AnalyseScreen } from './screens/AnalyseScreen.tsx'
 import { useRoute } from './lib/router.ts'
 import './App.css'
 
 const NAV = [
   { path: 'solve', label: 'Solve' },
   { path: 'camera', label: 'Camera' },
+  { path: 'analyse', label: 'Analyse video' },
   { path: 'history', label: 'History' },
 ]
 
@@ -33,6 +35,8 @@ export function App() {
           <ReplayScreen id={param} />
         ) : route === 'camera' ? (
           <CameraScreen />
+        ) : route === 'analyse' ? (
+          <AnalyseScreen />
         ) : (
           <SolveScreen />
         )}

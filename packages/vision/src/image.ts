@@ -69,3 +69,20 @@ export function downscale(img: RGBAImage, factor: number): RGBAImage {
     }
   return out
 }
+
+export interface Rect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** Copy a rectangular region (clamped to the image). */
+export function crop(img: RGBAImage, r: Rect): RGBAImage {
+  const x0 = Math.max(0, Math.floor(r.x)), y0 = Math.max(0, Math.floor(r.y))
+  const x1 = Math.min(img.width, Math.ceil(r.x + r.width)), y1 = Math.min(img.height, Math.ceil(r.y + r.height))
+  const w = Math.max(1, x1 - x0), h = Math.max(1, y1 - y0)
+  const out = createImage(w, h)
+  for (let y = 0; y < h; y++) out.data.set(img.data.subarray(((y0 + y) * img.width + x0) * 4, ((y0 + y) * img.width + x0 + w) * 4), y * w * 4)
+  return out
+}

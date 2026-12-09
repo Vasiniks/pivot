@@ -1,5 +1,14 @@
 # Recognition — design and measured results
 
+## Where things stand (2026-12-09)
+
+- **Works end to end in the browser** on video files: *Analyse video* tracks the cube in every
+  frame (Web Worker), decodes the clip, and saves a solve with its video for Replay.
+- **Measured only on rendered synthetic video so far** (below). No labelled real footage has
+  been evaluated yet, so there is no real-world accuracy figure.
+- Live webcam recognition is not wired up yet (the tracker runs at ~15–40 ms/frame; live use
+  needs a fixed-lag decoder).
+
 ## Pipeline
 
 ```
@@ -53,6 +62,40 @@ front end and labelled real footage (see below).
 Observations: remaining strict errors are order ambiguities that produce identical states
 (a rotation and a turn inside the same blurred interval). 30 fps limits 12 TPS solves; 60 fps
 recovers them. Backward decoding (unknown scramble) is slightly weaker at high TPS.
+
+## End-to-end benchmark (rendered synthetic video)
+
+`node scripts/eval-vision.ts` (N=4 solves of ~20 moves per row, 480×360 unless stated, 30 fps):
+software-rendered frames with perspective, hands occluding the cube, background clutter including
+cube-coloured patches, hand wobble, y rotations, pauses, sensor noise; layer turns rendered
+part-way through. Renderer -> `CubeTracker` -> `decodeVideo` -> metrics.
+
+"Grip-free" allows one global re-labelling of the whole sequence (with random-move test solves
+U/D and F/B cannot be told apart; real CFOP solves are U/R-heavy, which grip inference uses).
+
+| Condition | Mode | Layer-turn accuracy (canonical, grip-free) | Strict | Grip matched | Time error (ms) | State agreement | Frames with ≥1 face | ms/frame |
+|---|---|---|---|---|---|---|---|---|
+| baseline: 4 TPS, 30 fps, hands, clutter | scramble known | 100.0% | 52.4% | 1/4 | 50 | 100.0% | 99.1% | 37.6 |
+| baseline: 4 TPS, 30 fps, hands, clutter | scramble unknown (backward) | 92.4% | 49.1% | 1/4 | 52 | 77.7% | 99.1% | 37.6 |
+| 7 TPS | scramble known | 100.0% | 52.4% | 1/4 | 43 | 100.0% | 98.5% | 37.0 |
+| 7 TPS | scramble unknown (backward) | 100.0% | 52.4% | 1/4 | 42 | 100.0% | 98.5% | 37.0 |
+| dim warm light, blur 1 | scramble known | 91.1% | 47.8% | 1/4 | 52 | 95.7% | 96.5% | 43.4 |
+| dim warm light, blur 1 | scramble unknown (backward) | 89.3% | 31.5% | 0/4 | 50 | 95.7% | 96.5% | 43.4 |
+| steep view (pitch 0.8), more wobble | scramble known | 89.8% | 45.5% | 1/4 | 64 | 87.2% | 97.8% | 37.3 |
+| steep view (pitch 0.8), more wobble | scramble unknown (backward) | 97.7% | 52.4% | 1/4 | 44 | 99.1% | 97.8% | 37.3 |
+| stickerless (thin dark seams) | scramble known | 95.3% | 38.2% | 0/4 | 44 | 98.9% | 97.2% | 36.7 |
+| stickerless (thin dark seams) | scramble unknown (backward) | 95.2% | 37.5% | 0/4 | 42 | 99.5% | 97.2% | 36.7 |
+| small cube in a wide frame (960px, distance 30) | scramble known | 100.0% | 52.4% | 1/4 | 57 | 100.0% | 96.7% | 32.6 |
+| small cube in a wide frame (960px, distance 30) | scramble unknown (backward) | 100.0% | 52.4% | 1/4 | 52 | 100.0% | 96.7% | 32.6 |
+
+
+Known weak spots in these numbers: backward decoding (no scramble) occasionally derails on one
+case; dim, tinted, blurred light is ~90%. Sample size is small (4 solves per row).
+
+How the front end got here (each step measured with `scripts/diag-frames.ts`):
+static-frame sticker error 7% -> 0.3% after log-chromaticity colour; partial-lattice placement
+cut dim-light errors 3.3% -> 0.4%; region-of-interest processing took the small-cube case from
+~70% to 100%; model-based facelet reads took stickerless from ~35% to ~95%.
 
 ## Not yet measured
 

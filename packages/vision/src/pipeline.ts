@@ -94,6 +94,18 @@ export function fitColours(analyses: readonly FrameAnalysis[], r: DecodeResult, 
   })
 }
 
+function minMaha(x: readonly number[], colours: readonly (ColourGaussian | null)[]): number {
+  let min = Infinity
+  for (const g of colours) {
+    if (!g) continue
+    const d = [x[0]! - g.mean[0], x[1]! - g.mean[1], x[2]! - g.mean[2]]
+    let m = 0
+    for (let p = 0; p < 3; p++) for (let q = 0; q < 3; q++) m += d[p]! * g.icov[p * 3 + q]! * d[q]!
+    min = Math.min(min, m)
+  }
+  return min
+}
+
 /** Recompute observation likelihoods from fitted colours (falls back to the tracker's for unfitted colours). */
 export function reweight(analyses: readonly FrameAnalysis[], colours: readonly (ColourGaussian | null)[]): FrameObservation[] {
   return analyses.map((a) => {
@@ -114,7 +126,10 @@ export function reweight(analyses: readonly FrameAnalysis[], colours: readonly (
       }
       let sum = 0
       for (let c = 0; c < NUM_COLORS; c++) { const v = Math.exp(ll[c]! - max); probs[k * NUM_COLORS + c] = v; sum += v }
-      for (let c = 0; c < NUM_COLORS; c++) probs[k * NUM_COLORS + c] = probs[k * NUM_COLORS + c]! / sum
+      // a model read that fits no colour well (hand, glare) carries no information
+      const outlier = a.modelRead[k] && minMaha(x, colours) > 16
+      const mix = outlier ? 0 : a.modelRead[k] ? 0.75 : 1
+      for (let c = 0; c < NUM_COLORS; c++) probs[k * NUM_COLORS + c] = (mix * probs[k * NUM_COLORS + c]!) / sum + (1 - mix) / NUM_COLORS
     }
     return { ...a.obs, probs }
   })
@@ -149,7 +164,7 @@ export function clusterColours(analyses: readonly FrameAnalysis[], reference: re
   const xs: number[][] = []
   for (const a of analyses) {
     if (a.obs.quality < 0.9) continue
-    for (let k = 0; k < a.obs.facelets.length; k++) xs.push([a.features[k * 3]!, a.features[k * 3 + 1]!, a.features[k * 3 + 2]!])
+    for (let k = 0; k < a.obs.facelets.length; k++) if (!a.modelRead[k]) xs.push([a.features[k * 3]!, a.features[k * 3 + 1]!, a.features[k * 3 + 2]!])
   }
   if (xs.length < 60) return []
   // brightness varies with shading; cluster on chroma, with brightness lightly weighted

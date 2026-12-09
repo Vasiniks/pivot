@@ -20,7 +20,9 @@
     "@pivot/solver": "*",
     "@pivot/cube-engine": "*",
     "@pivot/solve-model": "*",
-    "@pivot/analytics": "*"
+    "@pivot/analytics": "*",
+    "@pivot/vision": "*",
+    "@pivot/recognition": "*"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
