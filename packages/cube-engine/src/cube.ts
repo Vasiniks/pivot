@@ -143,3 +143,18 @@ export function fromFaceletString(s: string): CubeState {
 export function serializeState(state: CubeState): string {
   return Array.from(state, (c) => FACES[c]).join('')
 }
+
+/**
+ * Geometry of a move for rendering/animation: the axis, the signed angle in
+ * quarter turns (right-hand rule about +axis), and which cubie positions turn.
+ */
+export function moveGeometry(move: Move): {
+  axis: 'x' | 'y' | 'z'
+  quarterTurns: number
+  inLayer: (position: Vec3) => boolean
+} {
+  const { axis, sign } = familyAxis(move.family)
+  const pred = layersFor(move.family)
+  const ai = AXIS_INDEX[axis]
+  return { axis, quarterTurns: sign * move.amount, inLayer: (p) => pred(p[ai]) }
+}

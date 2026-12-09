@@ -1,0 +1,9 @@
+.splits table { width: 100%; border-collapse: collapse; font-size: var(--t-sm); }
+.splits th, .splits td { text-align: right; padding: 5px 0; border-bottom: 1px solid var(--alu-2); font-weight: 400; }
+.splits th[scope='row'], .splits thead th:first-child { text-align: left; }
+.splits thead th { color: var(--graphite-1); font-stretch: 75%; font-size: var(--t-xs); }
+.splits tbody th { font-weight: 600; }
+.splits tr[data-reliable='false'] th, .splits tr[data-reliable='false'] td { color: var(--amber); }
+.splits-flag { font-weight: 400; font-stretch: 75%; }
+.splits-head, .splits-empty, .splits-note { font-size: var(--t-sm); margin: 0 0 var(--s-2); }
+.splits tbody tr:hover th, .splits tbody tr:hover td { background: var(--ink-soft); }

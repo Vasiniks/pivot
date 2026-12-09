@@ -1,0 +1,31 @@
+.camera { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr); gap: var(--s-6); padding: var(--s-5) var(--s-6); height: 100%; }
+.camera-feed { min-height: 360px; background: var(--alu-2); border-radius: var(--r-ctl); overflow: hidden; position: relative; }
+.camera-start { height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: var(--s-3); padding: var(--s-6); max-width: 52ch; }
+.camera-start p { margin: 0; }
+.camera-privacy { font-size: var(--t-sm); }
+.camera-error { color: var(--rec); }
+.camera-frame { position: relative; height: 100%; background: var(--graphite-3); }
+.camera-video { width: 100%; height: 100%; object-fit: contain; display: block; }
+/* the guide is a square centred in the video frame; the video is letterboxed by object-fit */
+.camera-guide {
+  position: absolute; top: 50%; left: 50%; aspect-ratio: 1; transform: translate(-50%, -50%);
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 6%; padding: 3%;
+  border: 1.5px solid color-mix(in srgb, var(--alu-0) 80%, transparent); border-radius: 8px;
+}
+.camera-guide span { border-radius: 3px; mix-blend-mode: normal; outline: 1px solid rgb(0 0 0 / 0.25); transform: scale(0.28); transform-origin: top left; }
+.camera-rec { position: absolute; top: var(--s-3); left: var(--s-3); background: var(--alu-0); padding: 2px 8px; border-radius: 99px; }
+
+.camera-side { display: flex; flex-direction: column; gap: var(--s-5); overflow-y: auto; }
+.camera-label { margin: 0; font-size: var(--t-sm); color: var(--graphite-1); }
+.camera-scramble { font-size: var(--t-lg); margin: var(--s-1) 0 var(--s-2); line-height: 1.3; word-spacing: 0.15em; }
+.camera-time { font-size: var(--t-timer); line-height: 1; display: block; }
+.camera-hint { font-size: var(--t-sm); color: var(--graphite-2); margin: var(--s-3) 0 0; max-width: 46ch; }
+.camera-calib dl { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-2) var(--s-4); margin: var(--s-2) 0; }
+.camera-calib dt { font-size: var(--t-xs); color: var(--graphite-1); font-stretch: 75%; }
+.camera-calib dd { margin: 0; font-weight: 600; font-size: var(--t-sm); }
+.camera-note { font-size: var(--t-sm); color: var(--graphite-2); margin: 0 0 var(--s-2); max-width: 50ch; }
+
+@media (max-width: 860px) {
+  .camera { grid-template-columns: 1fr; height: auto; }
+  .camera-feed { height: 56vh; }
+}

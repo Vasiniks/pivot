@@ -1,0 +1,47 @@
+/*
+ * PIVOT design tokens.
+ * Chrome is achromatic graphite on cool aluminium; the six sticker colours are
+ * the only saturated colours because they are data. One functional accent
+ * (ink blue) marks the playhead/selection; amber marks uncertainty.
+ */
+:root {
+  --alu-0: #f3f4f5;   /* raised surfaces, inputs */
+  --alu-1: #e4e6e8;   /* page */
+  --alu-2: #d3d6d9;   /* wells, lanes */
+  --alu-3: #b4b9be;   /* rules, inactive ticks */
+  --graphite-1: #6b7178; /* secondary text */
+  --graphite-2: #3c4147; /* body text */
+  --graphite-3: #1e2125; /* primary text, cube body */
+  --ink: #2f3bd1;     /* playhead, selection, focus */
+  --ink-soft: #2f3bd122;
+  --amber: #b97800;   /* flagged / uncertain */
+  --amber-soft: #b9780022;
+  --rec: #c4271c;     /* recording indicator only */
+
+  --st-white: #eeefe9;
+  --st-yellow: #f2c919;
+  --st-green: #129e4f;
+  --st-blue: #1e5ccc;
+  --st-red: #cf232c;
+  --st-orange: #f07812;
+
+  --font: 'Archivo Variable', 'Archivo', system-ui, sans-serif;
+  /* type scale ~1.25, body 15px */
+  --t-xs: 0.75rem;
+  --t-sm: 0.8125rem;
+  --t-md: 0.9375rem;
+  --t-lg: 1.25rem;
+  --t-xl: 1.75rem;
+  --t-timer: clamp(3.5rem, 8vw, 6.5rem);
+
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+  --s-7: 48px;
+
+  --r-ctl: 6px;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+}

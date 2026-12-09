@@ -1,0 +1,56 @@
+@import '@fontsource-variable/archivo/wdth.css';
+@import './tokens.css';
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  background: var(--alu-1);
+  color: var(--graphite-3);
+  font-family: var(--font);
+  font-size: var(--t-md);
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+a { color: inherit; }
+
+/* Width axis carries the voice: expanded for time, condensed for dense data. */
+.t-expanded { font-stretch: 125%; font-weight: 600; letter-spacing: -0.02em; }
+.t-condensed { font-stretch: 75%; }
+.t-dim { color: var(--graphite-1); }
+
+.btn {
+  display: inline-flex; align-items: center; gap: var(--s-2);
+  height: 32px; padding: 0 var(--s-3);
+  border: 1px solid var(--alu-3); border-radius: var(--r-ctl);
+  background: var(--alu-0); cursor: pointer;
+  transition: background 120ms var(--ease-out), border-color 120ms var(--ease-out);
+}
+.btn:hover { border-color: var(--graphite-1); }
+.btn:active { background: var(--alu-2); }
+.btn[disabled] { opacity: 0.45; cursor: not-allowed; }
+.btn-primary { background: var(--graphite-3); border-color: var(--graphite-3); color: var(--alu-0); }
+.btn-primary:hover { background: var(--graphite-2); }
+.btn-quiet { background: transparent; border-color: transparent; }
+.btn-quiet:hover { border-color: var(--alu-3); }
+
+.kbd {
+  display: inline-block; min-width: 1.6em; padding: 0 0.35em;
+  border: 1px solid var(--alu-3); border-bottom-width: 2px; border-radius: 4px;
+  background: var(--alu-0); font-size: var(--t-xs); text-align: center;
+}
+
+.status-tag {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: var(--t-xs); color: var(--graphite-1);
+}
+.status-tag::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.status-tag[data-tone='experimental'] { color: var(--amber); }
+.status-tag[data-tone='rec'] { color: var(--rec); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; }
+}

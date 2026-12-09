@@ -1,0 +1,40 @@
+.solve {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(320px, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-areas: 'cube side' 'track track';
+  gap: var(--s-5) var(--s-6);
+  height: 100%;
+  padding: var(--s-5) var(--s-6) var(--s-5);
+}
+.solve-cube { grid-area: cube; position: relative; min-height: 360px; }
+.solve-input { position: absolute; left: 0; bottom: 0; display: flex; gap: var(--s-4); }
+.solve-input a { text-decoration: none; }
+.solve-input a:hover { text-decoration: underline; }
+
+.solve-side { grid-area: side; display: flex; flex-direction: column; gap: var(--s-5); min-width: 0; overflow-y: auto; }
+.solve-scramble p { margin: 0; font-size: var(--t-sm); }
+.solve-scramble-alg { font-size: var(--t-lg) !important; line-height: 1.3; margin: var(--s-1) 0 var(--s-2) !important; word-spacing: 0.15em; }
+.solve-scramble .btn { margin-left: calc(-1 * var(--s-3)); }
+
+.solve-time { display: block; font-size: var(--t-timer); line-height: 1; }
+.solve-time[data-warn='true'] { color: var(--amber); }
+.solve-time[data-dnf='true'] { color: var(--graphite-1); }
+.solve-hint { margin: var(--s-3) 0 0; color: var(--graphite-2); font-size: var(--t-sm); max-width: 46ch; }
+
+.solve-stats { display: grid; grid-template-columns: repeat(5, auto); justify-content: start; gap: var(--s-5); margin: 0; }
+.solve-stats dt { font-size: var(--t-xs); color: var(--graphite-1); font-stretch: 75%; }
+.solve-stats dd { margin: 0; font-size: var(--t-lg); font-weight: 600; }
+
+.solve-keys summary { cursor: pointer; font-size: var(--t-sm); color: var(--graphite-2); }
+.solve-keys ul { list-style: none; padding: 0; margin: var(--s-2) 0 0; display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px var(--s-5); font-size: var(--t-sm); }
+.solve-keys li { display: flex; justify-content: space-between; }
+
+.solve-track { grid-area: track; }
+.solve-track-empty { margin: 0; padding: var(--s-5) 0; font-size: var(--t-sm); border-top: 1px solid var(--alu-3); }
+
+@media (max-width: 860px) {
+  .solve { grid-template-columns: 1fr; grid-template-areas: 'cube' 'side' 'track'; height: auto; }
+  .solve-cube { height: 56vh; }
+  .solve-stats { grid-template-columns: repeat(3, auto); }
+}
