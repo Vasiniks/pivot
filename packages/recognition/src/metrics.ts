@@ -1,4 +1,5 @@
-import { SOLVED, applyAlg, applyMove, familyAxis, moveKind, statesEqual, type CubeState, type Move } from '@pivot/cube-engine'
+import { ORIENTATIONS, SOLVED, applyAlg, applyMove, familyAxis, moveKind, statesEqual, type CubeState, type Move } from '@pivot/cube-engine'
+import { conjugateMove } from './grip.ts'
 
 /*
  * Recognition accuracy metrics (the ones the spec asks for): sequence-level
@@ -150,4 +151,22 @@ export function compareCanonical(truth: readonly TimedMove[], decoded: readonly 
   const a = canonicalize(truth)
   const b = canonicalize(decoded)
   return { ...compareMoves(a.turns, b.turns), truthRotations: a.rotations, decodedRotations: b.rotations }
+}
+
+/**
+ * Physical layer-turn accuracy allowing one global change of grip (notation
+ * frame) for the whole decoded sequence. A uniform re-framing cannot hide
+ * individual errors; it only removes the U/D, F/B naming ambiguity.
+ * `gripMatched` says whether the decoder's own grip was already the best one.
+ */
+export function compareUpToGrip(truth: readonly TimedMove[], decoded: readonly TimedMove[]) {
+  const direct = compareCanonical(truth, decoded)
+  let best = direct
+  for (const o of ORIENTATIONS) {
+    if (!o.rotation.length) continue
+    const re = decoded.map((e) => ({ ...e, move: conjugateMove(e.move, o.rotation) }))
+    const c = compareCanonical(truth, re)
+    if (c.moveAccuracy > best.moveAccuracy) best = c
+  }
+  return { ...best, gripMatched: best === direct || best.moveAccuracy === direct.moveAccuracy }
 }

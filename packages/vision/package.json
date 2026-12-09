@@ -1,0 +1,9 @@
+{
+  "name": "@pivot/vision",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Per-frame cube vision: sticker lattice detection, face pose, view-frame facelet mapping, colour model; plus a software renderer for ground-truth test frames. Runs in workers and Node (no DOM).",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": { "@pivot/cube-engine": "*", "@pivot/recognition": "*" }
+}

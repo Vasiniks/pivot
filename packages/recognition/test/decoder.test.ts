@@ -83,3 +83,20 @@ describe('canonical comparison', () => {
     expect(compareCanonical(tm('U R'), tm('R U')).moveAccuracy).toBeLessThan(1)
   })
 })
+
+describe('grip inference', () => {
+  it('recovers the solver grip from a rotated description', async () => {
+    const { inferGrip, conjugateMove } = await import('../src/index.ts')
+    const sol = parseAlg("y R U R' U' y' R U2 R' F R U R' U' F' U R U' R'")
+    const tilt = parseAlg('x')
+    const start = applyAlg(SOLVED, invertAlg(sol))
+    // as a steep camera would label it: everything conjugated by x
+    const seen = sol.map((m) => conjugateMove(m, invertAlg(tilt)))
+    const seenStart = applyAlg(start, invertAlg(tilt))
+    // the rotated description is physically the same solve
+    expect(isSolved(applyAlg(seenStart, seen))).toBe(true)
+    const r = inferGrip(seen.map((move) => ({ move })), seenStart, applyAlg(seenStart, seen))
+    expect(r.events.map((e) => e.move)).toEqual(sol)
+    expect(isSolved(r.finalState)).toBe(true)
+  })
+})

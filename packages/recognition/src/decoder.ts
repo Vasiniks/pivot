@@ -62,6 +62,12 @@ export interface DecodeOptions {
   confidenceWindowMs?: number
   /** How far back to look for whole-cube motion evidence when scoring a rotation (ms). */
   motionWindowMs?: number
+  /**
+   * Same-layer moves separated by at most this gap (ms) are one continuous
+   * movement and are merged (a half turn passes through the quarter-turn
+   * position, which can look like two quarter turns). false disables.
+   */
+  mergeGapMs?: number | false
 }
 
 export interface DecodedEvent {
@@ -126,6 +132,40 @@ const DEFAULT_PENALTY: Record<MoveKind, number> = { face: 6, rotation: 7, slice:
 
 /** Run the decoder forward over the observations. */
 export function decode(obs: readonly FrameObservation[], opts: DecodeOptions): DecodeResult {
+  const r = decodeCore(obs, opts)
+  return { ...r, events: mergeContinuous(r.events, opts.mergeGapMs ?? 100) }
+}
+
+/**
+ * Merge consecutive same-family events that form one continuous movement.
+ * Amounts add (R' R' = R2'); a net zero removes both.
+ */
+export function mergeContinuous(events: readonly DecodedEvent[], gapMs: number | false): DecodedEvent[] {
+  if (gapMs === false) return [...events]
+  const out: DecodedEvent[] = []
+  for (const e of events) {
+    const p = out.at(-1)
+    if (p && p.move.family === e.move.family && e.t - (p.t + p.duration) <= gapMs) {
+      const sum = p.move.amount + e.move.amount
+      const q = ((sum % 4) + 4) % 4
+      out.pop()
+      if (q === 0) continue
+      const amount = (q === 2 ? (Math.abs(sum) === 2 ? sum : 2) : q === 1 ? 1 : -1) as Move['amount']
+      out.push({
+        move: { ...e.move, amount },
+        frame: e.frame,
+        t: p.t,
+        duration: e.t + e.duration - p.t,
+        confidence: Math.min(p.confidence, e.confidence),
+      })
+      continue
+    }
+    out.push({ ...e })
+  }
+  return out
+}
+
+function decodeCore(obs: readonly FrameObservation[], opts: DecodeOptions): DecodeResult {
   const moves = opts.moves ?? DEFAULT_MOVES
   const perms = moves.map((m) => movePermutation(m))
   const penalty = { ...DEFAULT_PENALTY, ...opts.movePenalty }
@@ -277,7 +317,7 @@ export function decodeBackward(
 ): DecodeResult {
   const rev = [...obs].reverse()
   // reversed time: a forward move m at frame f appears as m⁻¹ between rev frames
-  const r = decode(rev, {
+  const r = decodeCore(rev, {
     ...opts,
     initial: opts.final ?? SOLVED,
     final: opts.initial ?? null,
@@ -292,5 +332,5 @@ export function decodeBackward(
     })
     .reverse()
   retime(events, obs)
-  return { ...r, events, initialState: r.finalState, finalState: r.initialState }
+  return { ...r, events: mergeContinuous(events, opts.mergeGapMs ?? 100), initialState: r.finalState, finalState: r.initialState }
 }
