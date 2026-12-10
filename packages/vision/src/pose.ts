@@ -154,7 +154,7 @@ export function jacobianAtCentre(H: Homography): { J: [number, number, number, n
   }
 }
 
-function rodrigues(w: Vec3): Mat3 {
+export function rodrigues(w: Vec3): Mat3 {
   const th = Math.hypot(w[0], w[1], w[2])
   if (th < 1e-12) return [1, 0, 0, 0, 1, 0, 0, 0, 1]
   const k = [w[0] / th, w[1] / th, w[2] / th]

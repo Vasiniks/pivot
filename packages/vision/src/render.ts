@@ -1,6 +1,6 @@
 import { faceletAt, moveGeometry, seededRandom, type CubeState, type Move, type Vec3 } from '@pivot/cube-engine'
 import { createImage, type RGBAImage } from './image.ts'
-import { matVec, rotX, rotY, rotZ, type Mat3 } from './math.ts'
+import { matMul, matVec, normalize, rotX, rotY, rotZ, type Mat3 } from './math.ts'
 
 /*
  * Software renderer for ground-truth test frames (no GPU/DOM needed).
@@ -22,9 +22,19 @@ export interface RenderOptions {
   /** focal length in pixels */
   focal?: number
   stickerColors?: readonly (readonly [number, number, number])[]
-  /** body plastic colour; stickerless cubes use a darker groove instead */
+  /**
+   * 'stickerless' (default): coloured tiles covering the whole cubie face with
+   * rounded corners and only a hairline seam, so same-coloured neighbours
+   * merge into one region, as on modern speedcubes. 'stickered': stickers
+   * inset on a dark body.
+   */
+  style?: 'stickerless' | 'stickered'
+  /** body plastic colour (the seams on stickerless cubes, the border on stickered ones) */
   bodyColor?: readonly [number, number, number]
+  /** tile/sticker size as a fraction of the cubie face (default 0.975 stickerless, 0.86 stickered) */
   stickerScale?: number
+  /** specular highlight strength (0..1, default 0.35 stickerless, 0.15 stickered) */
+  gloss?: number
   lightDir?: Vec3
   tint?: readonly [number, number, number]
   noise?: number
@@ -121,6 +131,19 @@ export interface MoveAnimation {
   progress: number
 }
 
+/** Tile outline in face coordinates: a square of half-size r with corners rounded by rc. */
+function tileOutline(r: number, rc: number): [number, number][] {
+  if (rc <= 0) return [[-r, -r], [r, -r], [r, r], [-r, r]]
+  const pts: [number, number][] = []
+  const corners: [number, number, number][] = [[r - rc, r - rc, 0], [-(r - rc), r - rc, 0.5], [-(r - rc), -(r - rc), 1], [r - rc, -(r - rc), 1.5]]
+  for (const [cx, cy, a0] of corners)
+    for (let k = 0; k <= 3; k++) {
+      const a = (a0 + k / 6) * Math.PI
+      pts.push([cx + rc * Math.cos(a), cy + rc * Math.sin(a)])
+    }
+  return pts
+}
+
 interface Quad {
   pts: Vec3[] // camera space
   rgb: readonly [number, number, number]
@@ -130,10 +153,15 @@ interface Quad {
 function fillQuadZ(img: RGBAImage, zbuf: Float32Array, q: Quad, f: number) {
   const { width: w, height: h } = img
   const proj = q.pts.map((p) => project(p, f, w, h))
-  // plane through the quad: n . X = d
-  const e1: Vec3 = [q.pts[1]![0] - q.pts[0]![0], q.pts[1]![1] - q.pts[0]![1], q.pts[1]![2] - q.pts[0]![2]]
-  const e2: Vec3 = [q.pts[3]![0] - q.pts[0]![0], q.pts[3]![1] - q.pts[0]![1], q.pts[3]![2] - q.pts[0]![2]]
-  const n: Vec3 = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]]
+  // plane through the (planar, convex) polygon: n . X = d; Newell's normal
+  let nx = 0, ny = 0, nz = 0
+  for (let i = 0; i < q.pts.length; i++) {
+    const a = q.pts[i]!, b = q.pts[(i + 1) % q.pts.length]!
+    nx += (a[1] - b[1]) * (a[2] + b[2])
+    ny += (a[2] - b[2]) * (a[0] + b[0])
+    nz += (a[0] - b[0]) * (a[1] + b[1])
+  }
+  const n: Vec3 = [nx, ny, nz]
   const d = dot(n, q.pts[0]!)
   let minY = Infinity, maxY = -Infinity
   for (const [, y] of proj) { minY = Math.min(minY, y); maxY = Math.max(maxY, y) }
@@ -164,12 +192,14 @@ function fillQuadZ(img: RGBAImage, zbuf: Float32Array, q: Quad, f: number) {
   }
 }
 
-export function renderCube(state: CubeState, pose: RenderPose, opts: RenderOptions, anim?: MoveAnimation): RenderResult {
+export function renderCube(state: CubeState, pose: RenderPose, opts: RenderOptions, anim?: MoveAnimation | readonly MoveAnimation[]): RenderResult {
   const { width: w, height: h } = opts
   const f = opts.focal ?? w * 1.1
   const rand = seededRandom(opts.seed ?? 1)
   const colors = opts.stickerColors ?? STANDARD_COLORS
-  const body = opts.bodyColor ?? [22, 22, 24]
+  const stickerless = (opts.style ?? 'stickerless') === 'stickerless'
+  const body = opts.bodyColor ?? (stickerless ? [34, 34, 38] : [22, 22, 24])
+  const gloss = opts.gloss ?? (stickerless ? 0.35 : 0.15)
   const tint = opts.tint ?? [1, 1, 1]
   const L = opts.lightDir ?? [0.3, 0.8, 0.5]
   const ln = Math.hypot(...L)
@@ -197,38 +227,58 @@ export function renderCube(state: CubeState, pose: RenderPose, opts: RenderOptio
     fillPolygon(img, [[cx, cy], [cx + rw, cy], [cx + rw, cy + rh], [cx, cy + rh]], col)
   }
 
-  // per-cubie geometry; the animated layer is rotated part-way
-  const geo = anim ? moveGeometry(anim.move) : null
-  const partial = geo ? axisRotation(geo.axis, (geo.quarterTurns * Math.PI * anim!.progress) / 2) : null
-  const toCam = (p: Vec3, moving: boolean) => add(matVec(pose.R, moving ? matVec(partial!, p) : p), pose.T)
-  const camDir = (v: Vec3, moving: boolean) => matVec(pose.R, moving ? matVec(partial!, v) : v)
+  // per-cubie geometry. Active turns are applied in order; a cubie belongs to
+  // a later turn's layer by where the earlier turns put it (overlapping turns,
+  // i.e. corner cutting, rotate the next layer before the last one settles).
+  const anims = anim ? (Array.isArray(anim) ? anim : [anim as MoveAnimation]) : []
+  const geos = anims.map((a) => ({ geo: moveGeometry(a.move), progress: a.progress }))
+  const cubieRotation = (p: Vec3): Mat3 | null => {
+    let M: Mat3 | null = null
+    let at: Vec3 = p
+    for (const { geo, progress } of geos) {
+      if (!geo.inLayer(at)) continue
+      const part = axisRotation(geo.axis, (geo.quarterTurns * Math.PI * progress) / 2)
+      M = M ? matMul(part, M) : part
+      const full = axisRotation(geo.axis, (geo.quarterTurns * Math.PI) / 2)
+      at = matVec(full, at).map((v) => Math.round(v)) as unknown as Vec3
+    }
+    return M
+  }
   const quads: Quad[] = []
   const visible: RenderedSticker[] = []
-  const ss = (opts.stickerScale ?? 0.86) / 2
+  const ss = (opts.stickerScale ?? (stickerless ? 0.975 : 0.86)) / 2
+  const outline = tileOutline(ss, stickerless ? 0.09 : 0.04)
   const half = 0.495
   for (let x = -1; x <= 1; x++)
     for (let y = -1; y <= 1; y++)
       for (let z = -1; z <= 1; z++) {
         if (!x && !y && !z) continue
         const pos: Vec3 = [x, y, z]
-        const moving = !!geo && geo.inLayer(pos)
+        const M = cubieRotation(pos)
+        const toCam = (p: Vec3) => add(matVec(pose.R, M ? matVec(M, p) : p), pose.T)
+        const camDir = (v: Vec3) => matVec(pose.R, M ? matVec(M, v) : v)
         for (const n of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]] as Vec3[]) {
-          const nc = camDir(n, moving)
+          const nc = camDir(n)
           const centre = add(pos, scale(n, half))
+          const cc = toCam(centre)
           // back-face cull
-          if (dot(nc, toCam(centre, moving)) >= 0) continue
+          if (dot(nc, cc) >= 0) continue
           const shade = 0.45 + 0.55 * Math.max(0, dot(nc, light))
+          // specular (Blinn): half vector between light and view direction
+          const vlen = Math.hypot(...cc)
+          const hv = normalize([light[0] - cc[0] / vlen, light[1] - cc[1] / vlen, light[2] - cc[2] / vlen])
+          const spec = gloss * 255 * Math.pow(Math.max(0, dot(nc, hv)), 24)
           const [ax, bx] = faceAxes(n)
-          const quad = (r: number, off: number) =>
-            [[-r, -r], [r, -r], [r, r], [-r, r]].map(([i, j]) => toCam(add(add(pos, scale(n, off)), add(scale(ax, i!), scale(bx, j!))), moving))
-          quads.push({ pts: quad(half, half), rgb: body.map((c) => c * shade) as unknown as [number, number, number] })
+          const poly = (pts: readonly (readonly [number, number])[], off: number) =>
+            pts.map(([i, j]) => toCam(add(add(pos, scale(n, off)), add(scale(ax, i), scale(bx, j)))))
+          quads.push({ pts: poly([[-half, -half], [half, -half], [half, half], [-half, half]], half), rgb: body.map((c) => c * shade) as unknown as [number, number, number] })
           const outer = (n[0] && n[0] === x) || (n[1] && n[1] === y) || (n[2] && n[2] === z)
           if (!outer) continue
           const fl = faceletAt(pos, n)
           const base = colors[state[fl]!]!
-          const rgb = [0, 1, 2].map((k) => Math.min(255, base[k]! * shade * tint[k]!)) as [number, number, number]
-          quads.push({ pts: quad(ss, half + 0.004), rgb })
-          const [px, py] = project(toCam(add(pos, scale(n, half)), moving), f, w, h)
+          const rgb = [0, 1, 2].map((k) => Math.min(255, (base[k]! * shade + spec) * tint[k]!)) as [number, number, number]
+          quads.push({ pts: poly(outline, half + 0.004), rgb })
+          const [px, py] = project(cc, f, w, h)
           visible.push({ facelet: fl, x: px, y: py })
         }
       }
@@ -247,11 +297,16 @@ export function renderCube(state: CubeState, pose: RenderPose, opts: RenderOptio
   // blur and sensor noise
   const blur = opts.blur ?? 0
   if (blur > 0) boxBlur(img, blur)
-  const noise = opts.noise ?? 6
-  const nr = seededRandom(opts.noiseSeed ?? (opts.seed ?? 1) + 7)
-  for (let i = 0; i < img.data.length; i += 4)
-    for (let k = 0; k < 3; k++) img.data[i + k] = img.data[i + k]! + (nr() + nr() + nr() - 1.5) * noise
+  addNoise(img, opts.noise ?? 6, opts.noiseSeed ?? (opts.seed ?? 1) + 7)
   return { image: img, visible }
+}
+
+/** Sensor noise: roughly Gaussian per channel. */
+export function addNoise(img: RGBAImage, amount: number, seed: number) {
+  if (amount <= 0) return
+  const nr = seededRandom(seed)
+  for (let i = 0; i < img.data.length; i += 4)
+    for (let k = 0; k < 3; k++) img.data[i + k] = img.data[i + k]! + (nr() + nr() + nr() - 1.5) * amount
 }
 
 function boxBlur(img: RGBAImage, r: number) {

@@ -66,7 +66,7 @@ export function findBlobsIn(img: RGBAImage, roi: Rect | null, opts: SegmentOptio
   const x0 = Math.max(0, Math.floor(roi.x)), y0 = Math.max(0, Math.floor(roi.y))
   const sub = crop(img, roi)
   // area bounds are relative to the processed region
-  return findBlobs(sub, { ...opts, maxAreaFrac: opts.maxAreaFrac ?? 0.08 }).map((b) => ({ ...b, cx: b.cx + x0, cy: b.cy + y0 }))
+  return findBlobs(sub, { ...opts, maxAreaFrac: opts.maxAreaFrac ?? 0.35 }).map((b) => ({ ...b, cx: b.cx + x0, cy: b.cy + y0 }))
 }
 
 export function findBlobs(img: RGBAImage, opts: SegmentOptions = {}): Blob[] {
@@ -157,7 +157,7 @@ export function findBlobs(img: RGBAImage, opts: SegmentOptions = {}): Blob[] {
     }
 
   const minA = Math.max(8, (opts.minAreaFrac ?? 0.00015) * n)
-  const maxA = (opts.maxAreaFrac ?? 0.04) * n
+  const maxA = (opts.maxAreaFrac ?? 0.15) * n
   const out: Blob[] = []
   for (const s of acc) {
     const c = s[0]!

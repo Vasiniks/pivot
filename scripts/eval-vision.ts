@@ -13,13 +13,19 @@ const N = Number(process.env.N ?? 4)
 const WIDTH = Number(process.env.WIDTH ?? 480)
 const VERBOSE = !!process.env.VERBOSE
 const ONLY = process.env.ONLY
+// The main cube model is stickerless (tiles cover each cubie face, hairline
+// seams, rounded corners; same-coloured neighbours merge). Light compression
+// blur (radius 1) on every row, as in real video.
+const BASE = { blur: 1 } as const
 const rows0: { label: string; cfg: Partial<SyntheticVideoConfig> }[] = [
-  { label: 'baseline: 4 TPS, 30 fps, hands, clutter', cfg: {} },
+  { label: 'baseline: stickerless, 4 TPS, 30 fps, hands, clutter', cfg: {} },
+  { label: 'WR pace: 11 TPS, overlapping turns, motion blur, 30 fps', cfg: { tps: 11, turnMs: 70, rotationMs: 160, overlapAt: 0.6, shutter: 0.5, pauseProb: 0.02 } },
+  { label: 'WR pace at 60 fps', cfg: { tps: 11, turnMs: 70, rotationMs: 160, overlapAt: 0.6, shutter: 0.5, pauseProb: 0.02, fps: 60 } },
   { label: '7 TPS', cfg: { tps: 7, turnMs: 95 } },
-  { label: 'dim warm light, blur 1', cfg: { render: { tint: [1.1, 0.95, 0.7], blur: 1, noise: 9 }, } },
+  { label: 'dim warm light, heavier blur', cfg: { render: { tint: [1.1, 0.95, 0.7], blur: 2, noise: 9 } } },
   { label: 'steep view (pitch 0.8), more wobble', cfg: { pitch: 0.8, wobble: 0.15 } },
-  { label: 'stickerless (thin dark seams)', cfg: { render: { stickerScale: 0.95, bodyColor: [40, 40, 44] } } },
   { label: 'small cube in a wide frame (960px, distance 30)', cfg: { width: 960, height: 540, distance: 30 } },
+  { label: 'stickered cube (classic, black borders)', cfg: { render: { style: 'stickered', blur: 0 } } },
 ]
 const rows = ONLY ? rows0.filter((r) => r.label.startsWith(ONLY)) : rows0
 const FIRST = Number(process.env.FIRST ?? 1)
@@ -29,8 +35,8 @@ for (const row of rows) {
   let tracked = 0, frames = 0, ms = 0
   for (let i = FIRST; i < FIRST + N; i++) {
     const { scramble, solution, held } = solveCase(i)
-    const video = syntheticVideo(held, solution, { seed: i, width: WIDTH, height: Math.round(WIDTH * 0.75), ...row.cfg, render: { ...row.cfg.render } })
-    const tracker = new CubeTracker()
+    const video = syntheticVideo(held, solution, { seed: i, width: WIDTH, height: Math.round(WIDTH * 0.75), ...row.cfg, render: { ...BASE, ...row.cfg.render } })
+    const tracker = new CubeTracker(JSON.parse(process.env.TRACKER ?? "{}"))
     const analyses: FrameAnalysis[] = []
     const t0 = performance.now()
     for (let f = 0; f < video.frameCount; f++) {

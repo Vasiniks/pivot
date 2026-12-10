@@ -1,13 +1,18 @@
 # Recognition — design and measured results
 
-## Where things stand (2026-12-09)
+## Where things stand (2026-12-10)
 
-- **Works end to end in the browser** on video files: *Analyse video* tracks the cube in every
-  frame (Web Worker), decodes the clip, and saves a solve with its video for Replay.
-- **Measured only on rendered synthetic video so far** (below). No labelled real footage has
-  been evaluated yet, so there is no real-world accuracy figure.
-- Live webcam recognition is not wired up yet (the tracker runs at ~15–40 ms/frame; live use
-  needs a fixed-lag decoder).
+- **Real footage does not work yet.** On openly licensed real solve videos (below) the cube is
+  found in 17–45% of frames and the decoded moves are not the real solutions. Everything that
+  works is measured on rendered video only.
+- **The main cube model is now stickerless** (modern speedcubes: coloured tiles, hairline
+  seams, same-coloured neighbours merge into one region). On rendered stickerless video the
+  pipeline recovers ~72–93% of moves at 4 TPS; it was ~20–30% before model-based tracking.
+  The classic stickered cube is at 100%.
+- **World-record pace is not handled yet**: at 11 TPS with overlapping turns and motion blur,
+  move accuracy is low (table below), at 30 and at 60 fps.
+- *Analyse video* runs this pipeline in the browser on a video file; live webcam recognition is
+  not wired up.
 
 ## Pipeline
 
@@ -18,10 +23,23 @@ video frame ──► vision front end ──► FrameObservation ──► deco
                                       quality, pose motion)
 ```
 
-1. **Vision front end** (per frame, worker): find the cube anywhere in the frame from sticker
-   lattices, estimate each visible face's 3D orientation, snap the whole-cube pose to one of 24
-   axis orientations (with hysteresis), map lattice cells to facelet indices in that view frame,
-   and output colour likelihoods with a frame quality score and whole-cube motion evidence.
+1. **Vision front end** (per frame, worker; `packages/vision`):
+   - *Face grids*: sticker regions that are projected squares, grouped into 3×3 lattices
+     (`lattice.ts`); rectangles of merged same-coloured pieces are matched as 1×2…3×3 blocks.
+     Reliable on stickered cubes; on stickerless cubes too few isolated pieces remain.
+   - *Model-based tracking* (`modelfit.ts`): the cube model's edges are projected with the
+     predicted pose (constant velocity) and aligned to colour edges by robust Gauss–Newton.
+     Every pose, from a grid or from tracking, must pass *verification* (model edges on image
+     edges, uniform facelets) or the frame reports nothing. The grid repeats every cubie, so
+     one-cubie-shifted poses are tested and the one whose cells are cube colours (not
+     background) wins. A cold start without any grid searches 151 orientations at the
+     cube-coloured region and fits the best.
+   - *Turning layers*: each visible facelet's borders are checked against image edges; a layer
+     whose facelets lost their edges is turning, and all its readings are dropped for that frame
+     (two layers when turns overlap). Grids on a turning face are rejected against the rigid
+     model.
+   - Cells map to facelets by projecting the verified model, then colour likelihoods (per-video
+     calibrated), a quality score and whole-cube motion evidence go to the decoder.
 2. **Decoder** (whole clip or with a short lag when live): a beam of full cube-state hypotheses
    (including orientation). Each frame every hypothesis may stay or take one move; hypotheses are
    scored against every later frame, so a move is only kept if subsequent frames confirm it.
@@ -65,41 +83,68 @@ recovers them. Backward decoding (unknown scramble) is slightly weaker at high T
 
 ## End-to-end benchmark (rendered synthetic video)
 
-`node scripts/eval-vision.ts` (N=4 solves of ~20 moves per row, 480×360 unless stated, 30 fps):
+`node scripts/eval-vision.ts` (N=3 solves of ~20 moves per row, 480×360 unless stated, 30 fps):
 software-rendered frames with perspective, hands occluding the cube, background clutter including
-cube-coloured patches, hand wobble, y rotations, pauses, sensor noise; layer turns rendered
-part-way through. Renderer -> `CubeTracker` -> `decodeVideo` -> metrics.
+cube-coloured patches, hand wobble, y rotations, pauses, sensor noise, light compression blur;
+layer turns rendered part-way through. The main model is a **stickerless** cube (tiles cover each
+cubie face with rounded corners and a hairline seam, so same-coloured neighbours merge).
+"WR pace" overlaps turns (the next starts at 60% of the previous) and renders motion blur over
+half the frame interval. Renderer -> `CubeTracker` -> `decodeVideo` -> metrics.
 
 "Grip-free" allows one global re-labelling of the whole sequence (with random-move test solves
 U/D and F/B cannot be told apart; real CFOP solves are U/R-heavy, which grip inference uses).
 
 | Condition | Mode | Layer-turn accuracy (canonical, grip-free) | Strict | Grip matched | Time error (ms) | State agreement | Frames with ≥1 face | ms/frame |
 |---|---|---|---|---|---|---|---|---|
-| baseline: 4 TPS, 30 fps, hands, clutter | scramble known | 100.0% | 52.4% | 1/4 | 50 | 100.0% | 99.1% | 37.6 |
-| baseline: 4 TPS, 30 fps, hands, clutter | scramble unknown (backward) | 92.4% | 49.1% | 1/4 | 52 | 77.7% | 99.1% | 37.6 |
-| 7 TPS | scramble known | 100.0% | 52.4% | 1/4 | 43 | 100.0% | 98.5% | 37.0 |
-| 7 TPS | scramble unknown (backward) | 100.0% | 52.4% | 1/4 | 42 | 100.0% | 98.5% | 37.0 |
-| dim warm light, blur 1 | scramble known | 91.1% | 47.8% | 1/4 | 52 | 95.7% | 96.5% | 43.4 |
-| dim warm light, blur 1 | scramble unknown (backward) | 89.3% | 31.5% | 0/4 | 50 | 95.7% | 96.5% | 43.4 |
-| steep view (pitch 0.8), more wobble | scramble known | 89.8% | 45.5% | 1/4 | 64 | 87.2% | 97.8% | 37.3 |
-| steep view (pitch 0.8), more wobble | scramble unknown (backward) | 97.7% | 52.4% | 1/4 | 44 | 99.1% | 97.8% | 37.3 |
-| stickerless (thin dark seams) | scramble known | 95.3% | 38.2% | 0/4 | 44 | 98.9% | 97.2% | 36.7 |
-| stickerless (thin dark seams) | scramble unknown (backward) | 95.2% | 37.5% | 0/4 | 42 | 99.5% | 97.2% | 36.7 |
-| small cube in a wide frame (960px, distance 30) | scramble known | 100.0% | 52.4% | 1/4 | 57 | 100.0% | 96.7% | 32.6 |
-| small cube in a wide frame (960px, distance 30) | scramble unknown (backward) | 100.0% | 52.4% | 1/4 | 52 | 100.0% | 96.7% | 32.6 |
+| baseline: stickerless, 4 TPS, 30 fps, hands, clutter | scramble known | 66.4% | 32.2% | 0/3 | 163 | 35.0% | 85.2% | 63.9 |
+| baseline: stickerless, 4 TPS, 30 fps, hands, clutter | scramble unknown (backward) | 75.6% | 44.0% | 1/3 | 256 | 44.9% | 85.2% | 63.9 |
+| WR pace: 11 TPS, overlapping turns, motion blur, 30 fps | scramble known | 23.3% | 15.7% | 0/3 | 282 | 47.5% | 69.1% | 111.1 |
+| WR pace: 11 TPS, overlapping turns, motion blur, 30 fps | scramble unknown (backward) | 26.7% | 13.0% | 0/3 | 318 | 33.4% | 69.1% | 111.1 |
+| WR pace at 60 fps | scramble known | 23.3% | 13.0% | 0/3 | 259 | 48.1% | 71.3% | 105.4 |
+| WR pace at 60 fps | scramble unknown (backward) | 30.0% | 21.8% | 0/3 | 310 | 32.7% | 71.3% | 105.4 |
+| 7 TPS | scramble known | 55.0% | 15.7% | 0/3 | 70 | 26.6% | 77.2% | 53.8 |
+| 7 TPS | scramble unknown (backward) | 55.0% | 28.7% | 0/3 | 114 | 45.6% | 77.2% | 53.8 |
+| dim warm light, heavier blur | scramble known | 45.8% | 25.2% | 1/3 | 399 | 37.0% | 85.8% | 63.5 |
+| dim warm light, heavier blur | scramble unknown (backward) | 74.0% | 40.6% | 1/3 | 478 | 72.3% | 85.8% | 63.5 |
+| steep view (pitch 0.8), more wobble | scramble known | 76.3% | 48.1% | 1/3 | 142 | 54.1% | 87.3% | 50.7 |
+| steep view (pitch 0.8), more wobble | scramble unknown (backward) | 92.8% | 49.9% | 1/3 | 268 | 83.1% | 87.3% | 50.7 |
+| small cube in a wide frame (960px, distance 30) | scramble known | 100.0% | 50.1% | 1/3 | 146 | 83.5% | 89.0% | 66.6 |
+| small cube in a wide frame (960px, distance 30) | scramble unknown (backward) | 81.7% | 40.9% | 1/3 | 121 | 77.8% | 89.0% | 66.6 |
+| stickered cube (classic, black borders) | scramble known | 100.0% | 54.0% | 1/3 | 52 | 100.0% | 89.0% | 45.5 |
+| stickered cube (classic, black borders) | scramble unknown (backward) | 100.0% | 54.0% | 1/3 | 58 | 100.0% | 89.0% | 45.5 |
 
+Reading this table: the classic stickered cube is solved; stickerless works partly (per-frame
+sticker reading is accurate, the remaining loss is in decoding: a whole-cube rotation decoded in
+the wrong place re-expresses every later move); WR pace fails. N=3 is small; rows move by ±15
+points between runs.
 
-Known weak spots in these numbers: backward decoding (no scramble) occasionally derails on one
-case; dim, tinted, blurred light is ~90%. Sample size is small (4 solves per row).
+Per-frame sticker reading (`scripts/diag-frames.ts`, stickerless, seed 1): static frames 0.37%
+wrong; mid-turn frames 1.6% (a read matching the state before or after the turn counts as
+right); at WR pace 3.2% (30 fps) and 2.8% (60 fps). Pose tracking through a solve: 92–95% of
+frames within 2° of the true pose, never lost, outside whole-cube rotations.
 
-How the front end got here (each step measured with `scripts/diag-frames.ts`):
-static-frame sticker error 7% -> 0.3% after log-chromaticity colour; partial-lattice placement
-cut dim-light errors 3.3% -> 0.4%; region-of-interest processing took the small-cube case from
-~70% to 100%; model-based facelet reads took stickerless from ~35% to ~95%.
+How the stickerless front end got here: sticker grids alone found the cube in ~20% of frames;
+model-based tracking with verification ~90%; resolving the grid's one-cubie periodicity cut
+static sticker errors 4.3% -> 0.4%; dropping readings from turning layers cut mid-turn errors
+6.1% -> 1.6%.
+
+## Real footage (no ground truth; `scripts/run-real.ts` writes an overlay video)
+
+| Clip | Cube | Frames with readings | Decoded moves |
+|---|---|---|---|
+| Competition solve, phone, 960×720 30 fps (Wikimedia Commons, CC BY 4.0) | stickerless | 17% | not the real solution |
+| Fridrich-method solve, 640×480 30 fps (Wikimedia Commons, CC BY-SA 3.0) | stickered | 45% | not the real solution |
+| A user's own solve, phone portrait 1080×1920 60 fps (not in the repo) | stickerless | 46% | not the real solution |
+
+What fails, from the overlays: frames where one face points at the camera with merged
+same-coloured regions give no grid to start from; hands cover much of the cube; tracking is
+lost on fast hand-held motion and re-acquisition without a grid is not yet good enough
+(enabled only for the cold start; enabling it always found the cube in 75% of the competition
+clip's frames but lowered decoding accuracy on rendered video). Clips are kept in `data/real/`
+(git-ignored).
 
 ## Not yet measured
 
-- Vision front end on rendered frames (in progress) and on real webcam footage.
 - End-to-end accuracy on real solves. Plan: record webcam video while solving a Bluetooth
   smart cube, which provides exact move labels and timing (see `research/vision.md`).
 - Robustness across users, cubes (stickered vs stickerless), cameras and lighting.

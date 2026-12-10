@@ -186,7 +186,7 @@ export function findLattices(blobs: readonly Blob[], opts: LatticeOptions = {}):
           if (next.length < 4) { H = null; break }
           pts = next
         }
-        if (!H || pts.length < minCells) continue
+        if (!H || pts.length < 4) continue
         // per-cell error in pitch units; drop the worst cell while it is an
         // outlier (e.g. a sticker on a layer that is mid-turn), then refit
         const errs = (Hm: Homography) =>
@@ -198,7 +198,7 @@ export function findLattices(blobs: readonly Blob[], opts: LatticeOptions = {}):
             return ((blobs[p.k]!.cx - px) ** 2 + (blobs[p.k]!.cy - py) ** 2) / (pitch * pitch)
           })
         let e2 = errs(H)
-        while (pts.length > minCells) {
+        while (pts.length > 4) {
           let worst = 0
           for (let q = 1; q < e2.length; q++) if (e2[q]! > e2[worst]!) worst = q
           if (e2[worst]! < 0.08 * 0.08) break
@@ -208,12 +208,27 @@ export function findLattices(blobs: readonly Blob[], opts: LatticeOptions = {}):
           H = H2
           e2 = errs(H)
         }
-        const se = e2.reduce((x, y) => x + y, 0)
+        // no blob may fill two cells as a single sticker
+        if (new Set(pts.map((p) => p.k)).size !== pts.length) continue
         const cells = new Array<number>(9).fill(-1)
         for (const p of pts) cells[(p.j + 1) * 3 + (p.i + 1)] = p.k
-        // no blob may fill two cells
-        if (new Set(pts.map((p) => p.k)).size !== pts.length) continue
-        cands.push({ cells, H, count: pts.length, residual: Math.sqrt(se / pts.length) })
+        // merged same-coloured pieces (stickerless cubes): rectangles of cells
+        const covers = coverMerged(blobs, ics, H, pts, cells)
+        if (covers.length) {
+          const fitPts = [
+            ...pts.map((p) => ({ i: p.i, j: p.j, x: blobs[p.k]!.cx, y: blobs[p.k]!.cy })),
+            ...covers.map((c) => ({ i: c.ci, j: c.cj, x: blobs[c.k]!.cx, y: blobs[c.k]!.cy })),
+          ]
+          const H2 = fitHomography(fitPts)
+          if (H2) {
+            H = H2
+            e2 = errs(H)
+          }
+        }
+        const se = e2.reduce((x, y) => x + y, 0)
+        const count = cells.filter((k) => k >= 0).length
+        if (count < minCells) continue
+        cands.push({ cells, H, count, residual: Math.sqrt(se / pts.length) })
       }
   }
 
@@ -226,6 +241,100 @@ export function findLattices(blobs: readonly Blob[], opts: LatticeOptions = {}):
     if (c.cells.some((k) => k >= 0 && used.has(k))) continue
     for (const k of c.cells) if (k >= 0) used.add(k)
     out.push({ cells: c.cells.map((k) => (k >= 0 ? blobs[k]! : null)), H: c.H, count: c.count, residual: c.residual })
+  }
+  return out
+}
+
+/** Jacobian of the homography at grid point (i, j): image d(x,y)/d(i,j), as [a b; c d]. */
+function jacobian(H: Homography, i: number, j: number): [number, number, number, number] {
+  const w = H[6]! * i + H[7]! * j + H[8]!
+  const x = (H[0]! * i + H[1]! * j + H[2]!) / w
+  const y = (H[3]! * i + H[4]! * j + H[5]!) / w
+  return [(H[0]! - H[6]! * x) / w, (H[1]! - H[7]! * x) / w, (H[3]! - H[6]! * y) / w, (H[4]! - H[7]! * y) / w]
+}
+
+/** A blob's position covariance pulled back into grid units through the local Jacobian. */
+function gridCov(b: Blob, J: readonly number[]): [number, number, number] | null {
+  const [a, bb, c, d] = J as [number, number, number, number]
+  const det = a * d - bb * c
+  if (Math.abs(det) < 1e-9) return null
+  // Jinv = [d -b; -c a] / det
+  const i00 = d / det, i01 = -bb / det, i10 = -c / det, i11 = a / det
+  // M = Jinv C Jinv^T
+  const t00 = i00 * b.sxx + i01 * b.sxy, t01 = i00 * b.sxy + i01 * b.syy
+  const t10 = i10 * b.sxx + i11 * b.sxy, t11 = i10 * b.sxy + i11 * b.syy
+  return [t00 * i00 + t01 * i01, t00 * i10 + t01 * i11, t10 * i10 + t11 * i11]
+}
+
+export interface Cover {
+  k: number
+  /** grid-space centre of the covered rectangle */
+  ci: number
+  cj: number
+  cellIdx: number[]
+}
+
+/**
+ * Assign blobs that are rectangles of several same-coloured cells (adjacent
+ * pieces merge on stickerless cubes: 1x2, 1x3, 2x2, 2x3, a whole 3x3 face).
+ * A rectangle of w x h cells has, in grid units, centre at its middle and
+ * covariance diag(ew^2/12, eh^2/12) with ew = w - 1 + e (e = tile extent,
+ * measured from the single-cell blobs). Fills `cells` in place.
+ */
+function coverMerged(
+  blobs: readonly Blob[],
+  _ics: readonly (readonly number[])[],
+  H: Homography,
+  pts: readonly { i: number; j: number; k: number }[],
+  cells: number[],
+): Cover[] {
+  // tile extent from the single-cell blobs
+  let es = 0, en = 0
+  for (const p of pts) {
+    const M = gridCov(blobs[p.k]!, jacobian(H, p.i, p.j))
+    if (!M) continue
+    const det = M[0] * M[2] - M[1] * M[1]
+    if (det > 0) { es += Math.sqrt(12 * Math.sqrt(det)); en++ }
+  }
+  const e = en ? Math.min(1, es / en) : 0.9
+  const used = new Set(cells.filter((k) => k >= 0))
+  // only blobs near the face: centroid inside the grid (with margin)
+  const out: Cover[] = []
+  for (let k = 0; k < blobs.length; k++) {
+    if (used.has(k)) continue
+    const b = blobs[k]!
+    let best: Cover | null = null, bestErr = Infinity
+    for (let w = 1; w <= 3; w++)
+      for (let h = 1; h <= 3; h++) {
+        if (w === 1 && h === 1) continue
+        for (let i0 = -1; i0 + w - 1 <= 1; i0++)
+          for (let j0 = -1; j0 + h - 1 <= 1; j0++) {
+            const ci = i0 + (w - 1) / 2, cj = j0 + (h - 1) / 2
+            const J = jacobian(H, ci, cj)
+            const [px, py] = applyH(H, ci, cj)
+            const M = gridCov(b, J)
+            if (!M) continue
+            // centroid offset in grid units
+            const det = J[0] * J[3] - J[1] * J[2]
+            const dx = b.cx - px, dy = b.cy - py
+            const gi = (J[3] * dx - J[1] * dy) / det, gj = (-J[2] * dx + J[0] * dy) / det
+            const off = Math.hypot(gi, gj)
+            if (off > 0.2) continue
+            const ew = w - 1 + e, eh = h - 1 + e
+            const r1 = (12 * M[0]) / (ew * ew) - 1, r2 = (12 * M[2]) / (eh * eh) - 1, r3 = (12 * M[1]) / (ew * eh)
+            if (Math.abs(r1) > 0.3 || Math.abs(r2) > 0.3 || Math.abs(r3) > 0.15) continue
+            const idx: number[] = []
+            for (let j = j0; j < j0 + h; j++) for (let i = i0; i < i0 + w; i++) idx.push((j + 1) * 3 + (i + 1))
+            if (idx.some((q) => cells[q]! >= 0)) continue
+            const err = off * off * 25 + r1 * r1 + r2 * r2 + r3 * r3
+            if (err < bestErr) { bestErr = err; best = { k, ci, cj, cellIdx: idx } }
+          }
+      }
+    if (best) {
+      for (const q of best.cellIdx) cells[q] = k
+      used.add(k)
+      out.push(best)
+    }
   }
   return out
 }

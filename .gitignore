@@ -6,3 +6,4 @@ dist
 .claude/.cc-writes
 coverage
 .playwright-mcp
+data/real/

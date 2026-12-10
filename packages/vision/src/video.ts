@@ -1,7 +1,8 @@
 import { SOLVED, applyMove, moveKind, seededRandom, type CubeState, type Move } from '@pivot/cube-engine'
 import type { RGBAImage } from './image.ts'
 import { matMul, rotX, rotY, rotZ, type Mat3 } from './math.ts'
-import { renderCube, type RenderOptions } from './render.ts'
+import { addNoise, renderCube, type MoveAnimation, type RenderOptions } from './render.ts'
+import { createImage } from './image.ts'
 
 /*
  * Synthetic solve videos with exact ground truth: a held cube with smooth
@@ -25,6 +26,15 @@ export interface SyntheticVideoConfig {
   wobble: number
   /** cube distance in cubie units (cube is 3 units wide) */
   distance: number
+  /**
+   * Corner cutting: a layer turn may start once this fraction of the previous
+   * turn is done (1 = strictly sequential). Fast solvers overlap turns.
+   */
+  overlapAt: number
+  /** exposure as a fraction of the frame interval; >0 renders motion blur */
+  shutter: number
+  /** sub-frames averaged per frame when shutter > 0 */
+  blurSamples: number
   render: Partial<RenderOptions>
   seed: number
 }
@@ -42,6 +52,9 @@ export const DEFAULT_VIDEO: SyntheticVideoConfig = {
   yaw: -0.55,
   wobble: 0.06,
   distance: 12,
+  overlapAt: 1,
+  shutter: 0,
+  blurSamples: 6,
   render: {},
   seed: 1,
 }
@@ -58,9 +71,11 @@ export interface SyntheticVideo {
   frameTime(i: number): number
   render(i: number): RGBAImage
   truth: TimedTruth[]
-  /** true state at frame i (pre-move state while a move is in progress) */
+  /** true state at frame i (state before any move still in progress) */
   stateAt(i: number): CubeState
   inMotion(i: number): boolean
+  /** true cube pose at frame i: body axes in camera space (columns) and centre */
+  poseAt(i: number): { R: Mat3; T: [number, number, number] }
 }
 
 export function syntheticVideo(initial: CubeState, moves: readonly Move[], cfg: Partial<SyntheticVideoConfig> = {}): SyntheticVideo {
@@ -69,24 +84,37 @@ export function syntheticVideo(initial: CubeState, moves: readonly Move[], cfg: 
   const truth: TimedTruth[] = []
   let t = 400
   for (const m of moves) {
+    const prev = truth.at(-1)
     if (rand() < c.pauseProb) t += c.pauseMs * (0.5 + rand())
-    const dur = moveKind(m.family) === 'rotation' ? c.rotationMs : c.turnMs * (Math.abs(m.amount) === 2 ? 1.6 : 1)
+    const rot = moveKind(m.family) === 'rotation'
+    const dur = rot ? c.rotationMs : c.turnMs * (Math.abs(m.amount) === 2 ? 1.6 : 1)
+    // corner cutting only between layer turns
+    if (prev && !rot && moveKind(prev.move.family) !== 'rotation' && c.overlapAt < 1)
+      t = Math.min(t, prev.t + prev.duration * c.overlapAt)
+    if (prev) t = Math.max(t, prev.t + (rot || moveKind(prev.move.family) === 'rotation' ? prev.duration : prev.duration * Math.min(1, c.overlapAt)))
     truth.push({ move: m, t, duration: dur })
-    t += Math.max(dur, (1000 / c.tps) * (0.6 + 0.8 * rand()))
+    t += Math.max(dur * Math.min(1, c.overlapAt), (1000 / c.tps) * (0.6 + 0.8 * rand()))
   }
-  const end = t + 400
+  const last = truth.at(-1)
+  const end = Math.max(t, last ? last.t + last.duration : 0) + 400
   const frameCount = Math.ceil((end / 1000) * c.fps)
   const states: CubeState[] = [initial]
   for (const e of truth) states.push(applyMove(states.at(-1)!, e.move))
   const phases = [rand() * 6.28, rand() * 6.28, rand() * 6.28]
   const frameTime = (i: number) => (i * 1000) / c.fps
-  // the move active at time t, and how many are complete
+  // moves in progress at time t (several when turns overlap), and how many
+  // are complete before the first of them
   const at = (time: number) => {
     let done = 0
     while (done < truth.length && truth[done]!.t + truth[done]!.duration <= time) done++
-    const e = truth[done]
-    const active = e && e.t <= time ? e : null
-    return { done, active, progress: active ? (time - active.t) / active.duration : 0 }
+    const active: { move: Move; progress: number }[] = []
+    for (let k = done; k < truth.length && truth[k]!.t <= time; k++) {
+      const e = truth[k]!
+      const p = Math.min(1, Math.max(0, (time - e.t) / e.duration))
+      // ease in/out like a real turn
+      active.push({ move: e.move, progress: 0.5 - 0.5 * Math.cos(Math.PI * p) })
+    }
+    return { done, active }
   }
   const pose = (time: number): { R: Mat3; T: [number, number, number] } => {
     const s = time / 1000
@@ -103,14 +131,27 @@ export function syntheticVideo(initial: CubeState, moves: readonly Move[], cfg: 
     frameTime,
     truth,
     stateAt: (i) => states[at(frameTime(i)).done]!,
-    inMotion: (i) => at(frameTime(i)).active !== null,
+    inMotion: (i) => at(frameTime(i)).active.length > 0,
+    poseAt: (i) => pose(frameTime(i)),
     render: (i) => {
       const time = frameTime(i)
-      const { done, active, progress } = at(time)
-      const p = pose(time)
-      // ease in/out like a real turn
-      const eased = active ? 0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, Math.max(0, progress))) : 0
-      return renderCube(states[done]!, p, { width: c.width, height: c.height, seed: c.seed, noiseSeed: c.seed * 100003 + i, ...c.render }, active ? { move: active.move, progress: eased } : undefined).image
+      const opts = { width: c.width, height: c.height, seed: c.seed, noiseSeed: c.seed * 100003 + i, ...c.render }
+      const one = (tm: number, noise?: number) => {
+        const { done, active } = at(tm)
+        return renderCube(states[done]!, pose(tm), noise === undefined ? opts : { ...opts, noise }, active as MoveAnimation[]).image
+      }
+      if (c.shutter <= 0 || c.blurSamples < 2) return one(time)
+      // motion blur: average sub-frames across the exposure, then add noise once
+      const exposure = (1000 / c.fps) * c.shutter
+      const acc = new Float32Array(c.width * c.height * 4)
+      for (let k = 0; k < c.blurSamples; k++) {
+        const img = one(time - exposure / 2 + (exposure * (k + 0.5)) / c.blurSamples, 0)
+        for (let q = 0; q < acc.length; q++) acc[q]! += img.data[q]!
+      }
+      const out = createImage(c.width, c.height)
+      for (let q = 0; q < acc.length; q++) out.data[q] = acc[q]! / c.blurSamples
+      addNoise(out, c.render.noise ?? 6, opts.noiseSeed)
+      return out
     },
   }
 }

@@ -2,11 +2,44 @@ import { FACELETS, type Vec3 } from '@pivot/cube-engine'
 import type { FrameObservation } from '@pivot/recognition'
 import { ColourModel, colourFeature, type ColourModelOptions, type Feature } from './colour.ts'
 import type { RGBAImage, Rect } from './image.ts'
-import { findLattices, type Lattice } from './lattice.ts'
+import { applyH, findLattices, type Lattice } from './lattice.ts'
 import { cross, dot, matMul, matVec, rotationAngle, transpose, type Mat3 } from './math.ts'
 import { CUBE_SYMMETRIES, alignTo, decomposeFace, faceAgreement, focalFromHomography, gridPoint, jacobianAtCentre, orthonormalize, projectPoint, refineBody, type Camera, type FaceAxes, type FaceFrame } from './pose.ts'
 import { findBlobs, findBlobsIn, type SegmentOptions } from './segment.ts'
 import { sampleFacelets } from './sample.ts'
+import { acquirePose, faceletSupport, orientationSamples, resolveShift, trackModel, type CubePose } from './modelfit.ts'
+import type { Blob } from './segment.ts'
+
+let ORIENTATION_SET: Mat3[] | null = null
+
+/** Side length of a blob as a projected square, from its covariance's major axis (unaffected by foreshortening). */
+function blobSide(b: Blob): number {
+  const tr = b.sxx + b.syy, det = b.sxx * b.syy - b.sxy * b.sxy
+  const l1 = tr / 2 + Math.sqrt(Math.max(0, (tr * tr) / 4 - det))
+  return Math.sqrt(12 * l1)
+}
+
+/** Image locations where cube-coloured sticker regions cluster, with candidate cubie pitches. */
+export function cubeCandidates(blobs: readonly Blob[], isCube: (b: Blob) => boolean, max = 2): { x: number; y: number; pitchPx: number }[] {
+  const cs = blobs.filter(isCube)
+  const side = cs.map(blobSide)
+  const scored = cs
+    .map((b, i) => ({ i, nb: cs.filter((o) => Math.hypot(o.cx - b.cx, o.cy - b.cy) < 2.6 * side[i]!) }))
+    .sort((p, q) => q.nb.length - p.nb.length)
+  const out: { x: number; y: number; pitchPx: number }[] = []
+  const centres: { x: number; y: number; p: number }[] = []
+  for (const s of scored) {
+    if (s.nb.length < 3 || centres.length >= max) break
+    const x = s.nb.reduce((a, b) => a + b.cx, 0) / s.nb.length, y = s.nb.reduce((a, b) => a + b.cy, 0) / s.nb.length
+    // merged pieces are larger than one cubie: the median single-ish side
+    const ps = s.nb.map(blobSide).sort((a, b) => a - b)
+    const p = ps[Math.floor(ps.length / 2)]! / 0.95
+    if (centres.some((o) => Math.hypot(o.x - x, o.y - y) < 4 * p)) continue
+    centres.push({ x, y, p })
+    for (const k of [0.8, 1, 1.25]) out.push({ x, y, pitchPx: p * k })
+  }
+  return out
+}
 
 /*
  * Per-frame cube tracking: sticker lattices anywhere in the frame -> face
@@ -18,6 +51,16 @@ import { sampleFacelets } from './sample.ts'
  */
 
 export interface TrackerOptions {
+  /** diagnostics: called with per-frame model-tracking details */
+  debug?: (info: { frame: number; candidates: { from: 'carry' | 'grid'; score: number | null; edge?: number; uniform?: number }[]; chosen: boolean }) => void
+  /**
+   * Search for the cube without a face grid. Default: only until the cube is
+   * first found (cold start). `true` also re-acquires after tracking is lost,
+   * which is experimental (measured to hurt decoding so far); `false` never.
+   */
+  acquire?: boolean
+  /** model-based edge tracking between and across face detections (default on) */
+  modelTracking?: boolean
   /** Fixed focal length in pixels; estimated from the lattices when omitted. */
   focal?: number
   segment?: SegmentOptions
@@ -60,6 +103,8 @@ export interface FrameAnalysis {
   roi: Rect | null
   focal: number
   angularSpeed: number | null
+  /** cube centre in camera space when the pose is known this frame */
+  centre: Vec3 | null
 }
 
 const FACELET_KEY = new Map<string, number>()
@@ -116,6 +161,8 @@ export class CubeTracker {
   }
 
   private centre: { c: Vec3; t: number } | null = null
+  /** last two tracked poses with their frame numbers, for velocity prediction */
+  private poses: { pose: CubePose; frame: number; t: number }[] = []
   private frameNo = -1
 
   private resolveShifts(faces: TrackedFace[], B: Mat3, cam: Camera, t: number) {
@@ -318,6 +365,70 @@ export class CubeTracker {
     // ways; place them using the cube centre from complete faces (or recent frames)
     if (body) this.resolveShifts(faces.filter((f) => f.consistent && f.bi && f.bj), body, cam, t)
 
+    // model-based tracking. Candidates: the last verified pose carried forward
+    // (constant velocity, with a re-acquisition search) and the pose from this
+    // frame's face grids. Each is fitted to the image edges and verified (edges
+    // on edges, uniform facelets); the best verified one wins. Only verified
+    // poses are remembered, so a bad grid pose is never carried forward.
+    let modelScore: number | null = null
+    let verified = false
+    if (this.opts.modelTracking !== false) {
+      const centreNow = this.centre && this.centre.t === t ? this.centre.c : null
+      const last = this.poses.at(-1)
+      let best: ReturnType<typeof trackModel> = null
+      const dbg: { from: 'carry' | 'grid'; score: number | null; edge?: number; uniform?: number }[] = []
+      const run = (start: CubePose, previous: CubePose | null, from: 'carry' | 'grid') => {
+        const r = trackModel(img, cam, start, previous)
+        if (this.opts.debug) {
+          const q = r ?? trackModel(img, cam, start, previous, { accept: 0 })
+          dbg.push({ from, score: r ? r.quality.score : null, edge: q?.quality.edge, uniform: q?.quality.uniform })
+        }
+        if (r && (!best || r.quality.score > best.quality.score)) best = r
+      }
+      if (last && t - last.t < 500) {
+        const p2 = this.poses.at(-2)
+        run(last.pose, last.frame === this.frameNo - 1 && p2 && p2.frame === last.frame - 1 ? p2.pose : null, 'carry')
+      }
+      if (body && centreNow) run({ B: body, c: centreNow }, null, 'grid')
+      if (!best && (this.opts.acquire === true || (this.opts.acquire !== false && !this.refView))) {
+        // lost (or never found): search for the cube without a face grid
+        const isCubeRGB = (r: number, g: number, b: number) => this.colour.plausible(colourFeature(r, g, b))
+        const cands = cubeCandidates(blobs, (b) => isCubeRGB(b.r, b.g, b.bl))
+        if (cands.length) {
+          ORIENTATION_SET ??= orientationSamples(CUBE_SYMMETRIES, 14)
+          const r = acquirePose(img, cam, cands, ORIENTATION_SET, isCubeRGB)
+          if (this.opts.debug) dbg.push({ from: 'grid', score: r ? r.quality.score : null })
+          if (r) best = r
+        }
+      }
+      this.opts.debug?.({ frame: this.frameNo, candidates: dbg, chosen: !!best })
+      // (assigned inside run(); widen the narrowed type)
+      let chosen = best as ReturnType<typeof trackModel>
+      if (chosen) {
+        // the grid repeats every cubie: check the one-cubie shifted poses too
+        const isCube = (r: number, g: number, b: number) => this.colour.plausible(colourFeature(r, g, b))
+        const rs = resolveShift(img, cam, chosen, isCube)
+        if (rs.shifted) chosen = { ...chosen, B: rs.pose.B, c: rs.pose.c }
+        const B = ref ? alignTo(ref, chosen.B).R : chosen.B
+        // face grids that disagree with the chosen pose are not used for readings
+        if (body && rotationAngle(B, body) > (8 * Math.PI) / 180) for (const f of faces) f.consistent = false
+        if (!body) set = []
+        body = B
+        this.centre = { c: chosen.c, t }
+        modelScore = chosen.quality.score
+        verified = true
+      } else if (body) {
+        // a grid pose that fails verification is not trusted: emit nothing
+        // (an unverified first pose would also fix a wrong labelling)
+        body = null
+        for (const f of faces) f.consistent = false
+      }
+    }
+    if (body && verified && this.centre) {
+      this.poses.push({ pose: { B: body, c: this.centre.c }, frame: this.frameNo, t })
+      if (this.poses.length > 2) this.poses.shift()
+    }
+
     let angularSpeed: number | null = null
     if (body && this.body && this.lastT !== null && t > this.lastT) {
       angularSpeed = ((rotationAngle(this.body, body) * 180) / Math.PI) / ((t - this.lastT) / 1000)
@@ -359,6 +470,7 @@ export class CubeTracker {
     const cells: FrameAnalysis['cells'] = []
     const modelRead: number[] = []
     let quality = 0
+    let movingLayers = 0
     if (view) {
       const toView = (v: Vec3): Vec3 => [dot(v, view!.R), dot(v, view!.U), dot(v, view!.F)]
       const snap = (v: Vec3): Vec3 => {
@@ -372,8 +484,88 @@ export class CubeTracker {
       let consistentCells = 0
       const L = this.label!
       const bodyToView = (v: Vec3): Vec3 => matVec(transpose(L), v)
+      // with a verified pose, every grid cell goes to the facelet the model
+      // projects onto it (no reliance on the grid's own axes or row/column shift)
+      const centreV = verified && this.centre && this.centre.t === t ? this.centre.c : null
+      const projected: { facelet: number; x: number; y: number }[] = []
+      let pitchPx = 0
+      if (centreV) {
+        const V = matMul(body!, L)
+        pitchPx = cam.focal / Math.max(1, -centreV[2])
+        for (const fl of FACELETS) {
+          const p = [0, 1, 2].map((k) => fl.position[k]! + 0.5 * fl.normal[k]!) as unknown as Vec3
+          const pc = matVec(V, p)
+          const P: Vec3 = [centreV[0] + pc[0], centreV[1] + pc[1], centreV[2] + pc[2]]
+          const nc = matVec(V, fl.normal as Vec3)
+          if (P[2] >= -0.5 || dot(nc, P) / Math.hypot(...P) > -0.15) continue
+          const [x, y] = projectPoint(P, cam)
+          projected.push({ facelet: fl.index, x, y })
+        }
+      }
+      // layers in motion: a turning layer's facelets lose edge support against
+      // the rigid model; drop every reading from such layers this frame
+      const movingFacelets = new Set<number>()
+      if (centreV && projected.length >= 9) {
+        const V = matMul(body!, L)
+        const support = new Map<number, number>()
+        for (const q of projected) {
+          const fl = FACELETS[q.facelet]!
+          const p = [0, 1, 2].map((k) => fl.position[k]! + 0.5 * fl.normal[k]!) as unknown as Vec3
+          support.set(q.facelet, faceletSupport(img, cam, { B: V, c: centreV }, p, fl.normal as Vec3))
+        }
+        const layers: { k: number; s: number; mean: number; n: number }[] = []
+        for (let k = 0; k < 3; k++)
+          for (const sl of [-1, 0, 1]) {
+            const vals = projected.filter((q) => FACELETS[q.facelet]!.position[k] === sl).map((q) => support.get(q.facelet)!)
+            if (vals.length >= 3) layers.push({ k, s: sl, n: vals.length, mean: vals.reduce((a, b) => a + b, 0) / vals.length })
+          }
+        const means = layers.map((l) => l.mean).sort((a, b) => a - b)
+        const median = means[Math.floor(means.length / 2)] ?? 0
+        const low = layers.filter((l) => l.mean < 0.55 * median).sort((a, b) => a.mean - b.mean).slice(0, 2)
+        for (const l of low)
+          for (const q of projected) if (FACELETS[q.facelet]!.position[l.k] === l.s) movingFacelets.add(q.facelet)
+        movingLayers = low.length
+      }
+      const nearestFacelet = (cx: number, cy: number) => {
+        let idx = -1, bd = Infinity
+        for (const q of projected) {
+          const d = (q.x - cx) ** 2 + (q.y - cy) ** 2
+          if (d < bd) { bd = d; idx = q.facelet }
+        }
+        return { idx, dist: Math.sqrt(bd) / Math.max(1, pitchPx) }
+      }
+      if (centreV)
+        for (const f of faces) {
+          // a grid on a turning layer is displaced or rotated against the rigid
+          // model as a whole: skip the face unless its cells sit on the model
+          const ds: number[] = []
+          f.lattice.cells.forEach((b, k) => {
+            if (!b) return
+            const [cx, cy] = applyH(f.lattice.H, (k % 3) - 1, Math.floor(k / 3) - 1)
+            ds.push(nearestFacelet(cx, cy).dist)
+          })
+          ds.sort((a, b) => a - b)
+          if (!ds.length || ds[Math.floor(ds.length / 2)]! > 0.2) { f.consistent = false; continue }
+          f.consistent = true
+          for (let j = -1; j <= 1; j++)
+            for (let i = -1; i <= 1; i++) {
+              const blob = f.lattice.cells[(j + 1) * 3 + (i + 1)]
+              if (!blob) continue
+              const [cx, cy] = applyH(f.lattice.H, i, j)
+              const near = nearestFacelet(cx, cy)
+              if (near.dist > 0.25) continue
+              const idx = near.idx
+              if (idx < 0 || seen.has(idx) || movingFacelets.has(idx)) continue
+              seen.add(idx)
+              facelets.push(idx)
+              samples.push(colourFeature(blob.r, blob.g, blob.bl))
+              cells.push({ facelet: idx, x: cx, y: cy })
+              modelRead.push(0)
+              consistentCells++
+            }
+        }
       for (const f of faces) {
-        if (!f.consistent) continue
+        if (centreV || !f.consistent) continue
         let n: Vec3, a1: Vec3, a2: Vec3
         if (f.bi && f.bj) {
           // exact: grid axes are body axes; the normal is the one facing the camera
@@ -398,7 +590,8 @@ export class CubeTracker {
             seen.add(idx)
             facelets.push(idx)
             samples.push(colourFeature(blob.r, blob.g, blob.bl))
-            cells.push({ facelet: idx, x: blob.cx, y: blob.cy })
+            const [cx, cy] = applyH(f.lattice.H, i, j)
+            cells.push({ facelet: idx, x: cx, y: cy })
             modelRead.push(0)
             consistentCells++
           }
@@ -408,6 +601,8 @@ export class CubeTracker {
       const moving = faces.some((f) => !f.consistent)
       const expected = Math.max(12, ...this.recentCounts)
       quality = Math.min(1, consistentCells / 12) * Math.min(1, consistentCells / (0.9 * expected)) * (moving ? 0.4 : 1)
+      // a pose carried by model tracking alone: confidence from its verification
+      if (modelScore !== null && !consistentCells) quality = Math.min(1, Math.max(0, (modelScore - 0.45) / 0.2))
       this.recentCounts.push(consistentCells)
       if (this.recentCounts.length > 12) this.recentCounts.shift()
 
@@ -418,7 +613,7 @@ export class CubeTracker {
       if (centre && quality >= 0.6 && this.opts.modelSampling !== false) {
         const V = matMul(body!, this.label!)
         for (const sm of sampleFacelets(img, V, centre, cam)) {
-          if (seen.has(sm.facelet)) continue
+          if (seen.has(sm.facelet) || movingFacelets.has(sm.facelet)) continue
           const x = colourFeature(sm.r, sm.g, sm.b)
           if (!this.colour.plausible(x)) continue
           seen.add(sm.facelet)
@@ -429,6 +624,8 @@ export class CubeTracker {
         }
       }
     }
+    // a frame with a layer in motion is less certain overall
+    if (movingLayers) quality *= 0.7
     if (quality >= 0.4) this.colour.update(samples.filter((_, k) => !modelRead[k]))
     const probs = new Float32Array(facelets.length * 6)
     samples.forEach((x, k) => {
@@ -446,6 +643,6 @@ export class CubeTracker {
     }
     const features = new Float32Array(samples.length * 3)
     samples.forEach((x, k) => features.set(x, k * 3))
-    return { obs, faces, body, view, cells, features, modelRead: Uint8Array.from(modelRead), roi, focal: cam.focal, angularSpeed }
+    return { obs, faces, body, view, cells, features, modelRead: Uint8Array.from(modelRead), roi, focal: cam.focal, angularSpeed, centre: body && this.centre && this.centre.t === t ? this.centre.c : null }
   }
 }
