@@ -29,6 +29,7 @@ function finderLabel(f: FrameReply['finder'] | undefined): string {
 }
 
 interface Progress {
+  finder?: FrameReply['finder']
   frames: number
   tracked: number
   ms: number
@@ -159,6 +160,7 @@ export function AnalyseScreen() {
       if (r.tracked) stats.tracked++
       stats.ms += r.ms
       stats.skipped = vc.skipped
+      stats.finder = r.finder
       lastReply.current = r
       setProgress({ ...stats })
       draw()
@@ -362,7 +364,7 @@ export function AnalyseScreen() {
             <div><dt>Cube found</dt><dd>{progress.frames ? `${((100 * progress.tracked) / progress.frames).toFixed(0)}%` : '–'}</dd></div>
             <div><dt>Per frame</dt><dd>{progress.frames ? `${(progress.ms / progress.frames).toFixed(0)} ms` : '–'}</dd></div>
             <div><dt>Skipped</dt><dd>{progress.skipped}</dd></div>
-            <div><dt>Cube finder</dt><dd>{finderLabel(lastReply.current?.finder)}</dd></div>
+            <div><dt>Cube finder</dt><dd>{finderLabel(progress.finder)}</dd></div>
           </dl>
         )}
 

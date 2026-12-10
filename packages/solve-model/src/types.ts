@@ -9,8 +9,8 @@ export type SessionTime = number
 
 export const SCHEMA_VERSION = 1
 
-/** Where an event came from. Only `vision` events are machine-recognised. */
-export type EventSource = 'vision' | 'manual' | 'keyboard' | 'correction'
+/** Where an event came from. Only `vision` events are machine-recognised; `smartcube` events are measured by a Bluetooth cube. */
+export type EventSource = 'vision' | 'manual' | 'keyboard' | 'correction' | 'smartcube'
 
 /**
  * One physical action. Layer turns and whole-cube rotations are distinct

@@ -30,7 +30,21 @@ export interface ChunkRecord {
   data: ArrayBuffer
 }
 
+/**
+ * Raw smart-cube messages for one session, kept with both clocks so the
+ * session's measured moves can be re-timed later (cube clock fit, video sync).
+ */
+export interface SensorLog {
+  sessionId: string
+  device: string
+  /** performance.now() of the session origin (recorder t0); host times below are absolute */
+  t0: number
+  moves: { move: string; hostT: number | null; cubeT: number | null }[]
+  states: { hostT: number; facelets: string }[]
+}
+
 interface PivotDB extends DBSchema {
+  sensorLogs: { key: string; value: SensorLog }
   sessions: { key: string; value: WireSession; indexes: { createdAt: string } }
   recordings: { key: string; value: RecordingManifest; indexes: { sessionId: string } }
   chunks: { key: [string, number]; value: ChunkRecord; indexes: { recordingId: string } }
@@ -39,11 +53,14 @@ interface PivotDB extends DBSchema {
 let dbPromise: Promise<IDBPDatabase<PivotDB>> | null = null
 
 export function db() {
-  dbPromise ??= openDB<PivotDB>('pivot', 1, {
-    upgrade(d) {
-      d.createObjectStore('sessions', { keyPath: 'id' }).createIndex('createdAt', 'createdAt')
-      d.createObjectStore('recordings', { keyPath: 'id' }).createIndex('sessionId', 'sessionId')
-      d.createObjectStore('chunks', { keyPath: ['recordingId', 'seq'] }).createIndex('recordingId', 'recordingId')
+  dbPromise ??= openDB<PivotDB>('pivot', 2, {
+    upgrade(d, oldVersion) {
+      if (oldVersion < 1) {
+        d.createObjectStore('sessions', { keyPath: 'id' }).createIndex('createdAt', 'createdAt')
+        d.createObjectStore('recordings', { keyPath: 'id' }).createIndex('sessionId', 'sessionId')
+        d.createObjectStore('chunks', { keyPath: ['recordingId', 'seq'] }).createIndex('recordingId', 'recordingId')
+      }
+      if (oldVersion < 2) d.createObjectStore('sensorLogs', { keyPath: 'sessionId' })
     },
   })
   return dbPromise
@@ -77,6 +94,7 @@ export async function deleteSession(id: string) {
   const d = await db()
   const recs = await d.getAllFromIndex('recordings', 'sessionId', id)
   for (const r of recs) await deleteRecording(r.id)
+  await d.delete('sensorLogs', id)
   await d.delete('sessions', id)
 }
 
@@ -166,6 +184,14 @@ export async function importSessions(raw: unknown): Promise<{ imported: number; 
     }
   }
   return { imported, skipped }
+}
+
+export async function saveSensorLog(log: SensorLog) {
+  await (await db()).put('sensorLogs', log)
+}
+
+export async function loadSensorLog(sessionId: string): Promise<SensorLog | null> {
+  return (await (await db()).get('sensorLogs', sessionId)) ?? null
 }
 
 export async function storageEstimate() {

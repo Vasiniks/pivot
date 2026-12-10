@@ -124,6 +124,8 @@ export interface ConfidenceSummary {
   manual: number
   flagged: number
   corrected: number
+  /** measured by a Bluetooth smart cube */
+  measured: number
   minConfidence: number | null
   meanConfidence: number | null
 }
@@ -136,6 +138,7 @@ export function confidenceSummary(s: SolveSession): ConfidenceSummary {
     manual: s.events.filter((e) => e.source === 'manual' || e.source === 'keyboard').length,
     flagged: s.events.filter((e) => e.flagged).length,
     corrected: s.events.filter((e) => e.source === 'correction').length,
+    measured: s.events.filter((e) => e.source === 'smartcube').length,
     minConfidence: confs.length ? Math.min(...confs) : null,
     meanConfidence: confs.length ? confs.reduce((a, b) => a + b, 0) / confs.length : null,
   }

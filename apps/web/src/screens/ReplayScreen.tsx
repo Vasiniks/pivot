@@ -216,6 +216,7 @@ function Replay({ session, onChange }: { session: SolveSession; onChange: (s: So
             <div><dt>Pauses</dt><dd>{pauses.length}</dd></div>
             <div><dt>Gap variation</dt><dd>{consistency ? consistency.cv.toFixed(2) : '—'}</dd></div>
             <div><dt>Recognised moves</dt><dd>{conf.recognised}</dd></div>
+            {conf.measured > 0 && <div><dt>Measured by smart cube</dt><dd>{conf.measured}</dd></div>}
             <div><dt>Corrections</dt><dd>{session.corrections.length}</dd></div>
           </dl>
           <CrossAnalysis rec={rec} seg={seg} />

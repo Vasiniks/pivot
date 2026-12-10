@@ -1,0 +1,127 @@
+import { connectGanCube, type GanCubeConnection, type GanCubeEvent } from 'gan-web-bluetooth'
+
+/*
+ * Bluetooth smart cube (GAN Gen2/3/4 protocols via gan-web-bluetooth: GAN356 i
+ * Carry, i Carry S, i3, 12 ui, Mini ui, MoYu AI 2023, ...).
+ *
+ * GAN cubes encrypt their messages with a key derived from the cube's MAC
+ * address, which browsers do not reveal. The library reads it from the cube's
+ * advertisement when Chrome allows that (chrome://flags, "Experimental Web
+ * Platform features"); otherwise the address has to be typed once. Addresses
+ * are remembered per device name.
+ *
+ * Every message keeps both clocks: the host's performance.now() at arrival
+ * (the same clock the recorder's t0 uses) and the cube's own timestamp, which
+ * is more precise but drifts; fitting one to the other is left to analysis.
+ */
+
+export interface CubeMoveSample {
+  move: string
+  /** performance.now() when the message arrived; null for moves the cube re-sent after a missed message */
+  hostT: number | null
+  /** cube's internal clock (ms), if the model reports it */
+  cubeT: number | null
+}
+
+export interface CubeStateSample {
+  hostT: number
+  /** Kociemba facelet string, URFDLB, same layout as @pivot/cube-engine */
+  facelets: string
+}
+
+export type SmartCubeListener = {
+  move?: (m: CubeMoveSample) => void
+  state?: (s: CubeStateSample) => void
+  battery?: (percent: number) => void
+  disconnect?: () => void
+}
+
+const MAC_KEY = 'pivot.smartcube.mac'
+const MAC_RE = /^([0-9A-F]{2}:){5}[0-9A-F]{2}$/
+
+function storedMacs(): Record<string, string> {
+  try {
+    return JSON.parse(localStorage.getItem(MAC_KEY) ?? '{}') as Record<string, string>
+  } catch {
+    return {}
+  }
+}
+
+export function normaliseMac(text: string): string | null {
+  const hex = text.toUpperCase().replace(/[^0-9A-F]/g, '')
+  if (hex.length !== 12) return null
+  const mac = hex.match(/../g)!.join(':')
+  return MAC_RE.test(mac) ? mac : null
+}
+
+export function forgetMac(deviceName: string) {
+  const all = storedMacs()
+  delete all[deviceName]
+  localStorage.setItem(MAC_KEY, JSON.stringify(all))
+}
+
+export class SmartCube {
+  readonly name: string
+  readonly mac: string
+  private conn: GanCubeConnection
+  private listeners = new Set<SmartCubeListener>()
+
+  private constructor(conn: GanCubeConnection) {
+    this.conn = conn
+    this.name = conn.deviceName
+    this.mac = conn.deviceMAC
+    conn.events$.subscribe((e: GanCubeEvent) => this.dispatch(e))
+  }
+
+  /**
+   * Opens Chrome's device chooser (must be called from a click). `askMac` is
+   * called when the address cannot be read from the cube; return null to give up.
+   */
+  static async connect(askMac: (deviceName: string) => Promise<string | null>): Promise<SmartCube> {
+    if (!('bluetooth' in navigator)) throw new Error('This browser has no Web Bluetooth. Use Chrome or Edge on desktop or Android.')
+    const conn = await connectGanCube(async (device, isFallbackCall) => {
+      const name = device.name ?? 'cube'
+      const known = storedMacs()[name]
+      // first call: a remembered address, or null to let the library read the advertisement
+      if (!isFallbackCall) return known ?? null
+      const typed = await askMac(name)
+      const mac = typed ? normaliseMac(typed) : null
+      if (mac) localStorage.setItem(MAC_KEY, JSON.stringify({ ...storedMacs(), [name]: mac }))
+      return mac
+    })
+    const cube = new SmartCube(conn)
+    // remember an address the library found by itself, too
+    if (conn.deviceMAC) localStorage.setItem(MAC_KEY, JSON.stringify({ ...storedMacs(), [cube.name]: conn.deviceMAC }))
+    await conn.sendCubeCommand({ type: 'REQUEST_HARDWARE' }).catch(() => {})
+    await conn.sendCubeCommand({ type: 'REQUEST_FACELETS' })
+    await conn.sendCubeCommand({ type: 'REQUEST_BATTERY' }).catch(() => {})
+    return cube
+  }
+
+  listen(l: SmartCubeListener): () => void {
+    this.listeners.add(l)
+    return () => this.listeners.delete(l)
+  }
+
+  requestState() {
+    return this.conn.sendCubeCommand({ type: 'REQUEST_FACELETS' })
+  }
+
+  /** Tell the cube it is solved now (when its internal state has drifted from the real cube). */
+  markSolved() {
+    return this.conn.sendCubeCommand({ type: 'REQUEST_RESET' })
+  }
+
+  disconnect() {
+    return this.conn.disconnect()
+  }
+
+  private dispatch(e: GanCubeEvent) {
+    for (const l of this.listeners) {
+      if (e.type === 'MOVE') l.move?.({ move: e.move, hostT: e.localTimestamp, cubeT: e.cubeTimestamp })
+      else if (e.type === 'FACELETS') l.state?.({ hostT: e.timestamp, facelets: e.facelets })
+      else if (e.type === 'BATTERY') l.battery?.(e.batteryLevel)
+      else if (e.type === 'DISCONNECT') l.disconnect?.()
+    }
+  }
+}

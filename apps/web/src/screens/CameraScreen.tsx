@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { COLOR_NAMES, formatAlg, randomMoveScramble } from '@pivot/cube-engine'
-import { createSession, solveDuration, type SolveSession } from '@pivot/solve-model'
+import { COLOR_NAMES, SOLVED, applyAlg, applyMove, formatAlg, fromFaceletString, isSolved, parseAlg, randomMoveScramble, statesEqual, type CubeState } from '@pivot/cube-engine'
+import { appendEvent, createSession, makeEvent, sessionToWire, solveDuration, type SolveSession } from '@pivot/solve-model'
 import { startRecording, pickMimeType, type RecorderHandle } from '../recording/recorder.ts'
 import { watchFrames, type FrameStats } from '../vision/frameStats.ts'
 import { classify, meanLuma, nominalReferences, rgbToLab, sampleGrid, type References } from '../vision/color.ts'
-import { saveSession } from '../storage/db.ts'
+import { recordingBlob, saveSensorLog, saveSession, type SensorLog } from '../storage/db.ts'
+import { useSmartCube } from '../smartcube/useSmartCube.ts'
 import { isTypingTarget } from '../lib/keymap.ts'
 import { formatTime } from '../lib/format.ts'
 import { navigate } from '../lib/router.ts'
@@ -15,7 +16,10 @@ import './CameraScreen.css'
  * lighting check, centre-calibrated sticker colour reading of the face held
  * in the guide, and full solve recording (footage + inspection/solve timing)
  * persisted chunk by chunk. Live move recognition is not implemented yet;
- * moves for a webcam solve are added in replay.
+ * moves for a webcam solve are added in replay, or measured by a connected
+ * Bluetooth smart cube: then the solve starts on the first turn after
+ * inspection, ends when the cube reports solved, and the raw cube messages
+ * are kept beside the session (training data for the move reader).
  */
 
 type Phase = 'off' | 'starting' | 'preview' | 'inspecting' | 'solving' | 'saving' | 'saved' | 'error'
@@ -39,6 +43,20 @@ export function CameraScreen() {
   const [now, setNow] = useState(0)
   const recorder = useRef<RecorderHandle | null>(null)
   const mime = pickMimeType()
+  const smart = useSmartCube()
+  // the cube listener runs outside React's render cycle: it reads and writes these
+  const sessionRef = useRef<SolveSession | null>(null)
+  const phaseRef = useRef<Phase>('off')
+  const log = useRef<SensorLog | null>(null)
+  const cubeState = useRef<CubeState | null>(null)
+  const finishRef = useRef<(dnf: boolean, at?: number) => Promise<void>>(async () => {})
+  const updateSession = useCallback((s: SolveSession) => {
+    sessionRef.current = s
+    setSession(s)
+  }, [])
+  useEffect(() => {
+    phaseRef.current = phase
+  }, [phase])
 
   const start = useCallback(async () => {
     setPhase('starting')
@@ -121,30 +139,40 @@ export function CameraScreen() {
 
   const beginAttempt = useCallback(async () => {
     if (!stream) return
-    const s = createSession({ alg: scramble, source: 'generated' })
+    const cube = smart.link.status === 'connected' ? smart.link.cube : null
+    // with a smart cube, the starting state is what the cube reports, not what the scramble should give
+    const start = cube && smart.facelets ? smart.facelets : null
+    const s = createSession({ alg: scramble, source: 'generated' }, start ? { initialState: start } : {})
     try {
       const r = await startRecording(stream, s.id)
       recorder.current = r
       const vs = stream.getVideoTracks()[0]?.getSettings()
-      setSession({
+      cubeState.current = start ? fromFaceletString(start) : null
+      log.current = cube ? { sessionId: s.id, device: cube.name, t0: r.t0, moves: [], states: start ? [{ hostT: r.t0, facelets: start }] : [] } : null
+      updateSession({
         ...s,
-        tags: ['webcam'],
+        tags: cube ? ['webcam', 'smartcube'] : ['webcam'],
         video: { recordingId: r.recordingId, mimeType: r.mimeType, mediaOffset: 0, width: vs?.width, height: vs?.height },
         timing: { ...s.timing, inspectionStart: 0 },
       })
+      phaseRef.current = 'inspecting'
       setPhase('inspecting')
     } catch (e) {
       setError((e as Error).message)
       setPhase('error')
     }
-  }, [stream, scramble])
+  }, [stream, scramble, smart.link, smart.facelets, updateSession])
 
-  const finishAttempt = useCallback(async (dnf: boolean) => {
+  const finishAttempt = useCallback(async (dnf: boolean, at?: number) => {
     const r = recorder.current
+    const session = sessionRef.current
     if (!r || !session) return
-    const t = performance.now() - r.t0
+    recorder.current = null
+    const t = at ?? performance.now() - r.t0
+    phaseRef.current = 'saving'
     setPhase('saving')
     const { persistErrors } = await r.stop()
+    if (log.current) await saveSensorLog(log.current)
     const s: SolveSession = {
       ...session,
       status: dnf ? 'dnf' : 'complete',
@@ -153,10 +181,59 @@ export function CameraScreen() {
       notes: persistErrors.length ? `Some footage was not saved: ${persistErrors.join('; ')}` : session.notes,
     }
     await saveSession(s)
-    recorder.current = null
-    setSession(s)
+    updateSession(s)
     setPhase('saved')
-  }, [session])
+  }, [updateSession])
+  useEffect(() => {
+    finishRef.current = finishAttempt
+  }, [finishAttempt])
+
+  // smart cube: every turn while recording becomes a measured move event
+  useEffect(() => {
+    if (smart.link.status !== 'connected') return
+    return smart.link.cube.listen({
+      state: (st) => log.current?.states.push(st),
+      move: (m) => {
+        const r = recorder.current, s = sessionRef.current, ph = phaseRef.current
+        if (!r || !s || (ph !== 'inspecting' && ph !== 'solving')) return
+        log.current?.moves.push(m)
+        const move = parseAlg(m.move)[0]
+        if (!move) return
+        // a move re-sent after a missed message has no arrival time: place it just after the previous one
+        const t = m.hostT != null ? m.hostT - r.t0 : (s.events.at(-1)?.t ?? performance.now() - r.t0) + 1
+        let next = appendEvent(s, makeEvent({ move, t, source: 'smartcube' }))
+        if (ph === 'inspecting') {
+          const penalty = t > 17000 ? 'dnf' : t > 15000 ? '+2' : 'none'
+          next = { ...next, penalty, timing: { ...next.timing, inspectionEnd: t, solveStart: t } }
+          phaseRef.current = 'solving'
+          setPhase('solving')
+        }
+        updateSession(next)
+        if (cubeState.current) {
+          cubeState.current = applyMove(cubeState.current, move)
+          if (isSolved(cubeState.current)) void finishRef.current(false, t)
+        }
+      },
+    })
+  }, [smart.link, updateSession])
+
+  const downloadForTraining = useCallback(async () => {
+    const s = sessionRef.current
+    if (!s?.video) return
+    const blob = await recordingBlob(s.video.recordingId)
+    const name = `pivot-${s.createdAt.slice(0, 19).replace(/[:T]/g, '-')}-${s.id.slice(0, 8)}`
+    const save = (b: Blob, file: string) => {
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(b)
+      a.download = file
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(a.href), 10_000)
+    }
+    const ext = s.video.mimeType.includes('mp4') ? 'mp4' : 'webm'
+    if (blob) save(blob, `${name}.${ext}`)
+    const meta = { format: 'pivot-smartcube-1', video: `${name}.${ext}`, session: sessionToWire(s), sensor: log.current }
+    save(new Blob([JSON.stringify(meta)], { type: 'application/json' }), `${name}.json`)
+  }, [])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -167,16 +244,27 @@ export function CameraScreen() {
         else if (phase === 'inspecting' && session) {
           const t = performance.now() - recorder.current!.t0
           const penalty = t > 17000 ? 'dnf' : t > 15000 ? '+2' : 'none'
-          setSession({ ...session, penalty, timing: { ...session.timing, inspectionEnd: t, solveStart: t } })
+          updateSession({ ...session, penalty, timing: { ...session.timing, inspectionEnd: t, solveStart: t } })
+          phaseRef.current = 'solving'
           setPhase('solving')
         } else if (phase === 'solving') void finishAttempt(false)
       } else if (e.key === 'Escape' && (phase === 'solving' || phase === 'inspecting')) void finishAttempt(true)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [phase, session, beginAttempt, finishAttempt])
+  }, [phase, session, beginAttempt, finishAttempt, updateSession])
 
   const recording = phase === 'inspecting' || phase === 'solving'
+  const cubeOn = smart.link.status === 'connected'
+  const cubeMatches = (() => {
+    if (!smart.facelets) return null
+    try {
+      return statesEqual(fromFaceletString(smart.facelets), applyAlg(SOLVED, scramble))
+    } catch {
+      return null
+    }
+  })()
+  const measured = session?.events.filter((e) => e.source === 'smartcube').length ?? 0
   const lightingNote = luma == null ? null : luma < 70 ? 'Too dark: add light in front of you.' : luma > 200 ? 'Overexposed: reduce direct light on the cube.' : 'Lighting looks usable.'
 
   return (
@@ -224,17 +312,29 @@ export function CameraScreen() {
           </span>
           <p className="camera-hint">
             {phase === 'preview' && <>Scramble the cube, then press <span className="kbd">Space</span> to start recording and inspection.</>}
-            {phase === 'inspecting' && <>Inspecting. Press <span className="kbd">Space</span> when you start solving.</>}
-            {phase === 'solving' && <>Press <span className="kbd">Space</span> when the cube is solved. <span className="kbd">Esc</span> records a DNF.</>}
+            {phase === 'inspecting' && (cubeOn
+              ? <>Inspecting. The timer starts on your first turn.</>
+              : <>Inspecting. Press <span className="kbd">Space</span> when you start solving.</>)}
+            {phase === 'solving' && (cubeOn
+              ? <>Stops when the cube is solved. <span className="kbd">Esc</span> records a DNF.</>
+              : <>Press <span className="kbd">Space</span> when the cube is solved. <span className="kbd">Esc</span> records a DNF.</>)}
             {phase === 'saving' && 'Saving footage…'}
-            {phase === 'saved' && session && (
+            {phase === 'saved' && session && (measured ? (
+              <>
+                Saved with footage and {measured} moves measured by the cube.{' '}
+                <button className="btn" onClick={() => navigate(`/replay/${session.id}`)}>Open replay</button>{' '}
+                <button className="btn btn-quiet" onClick={() => void downloadForTraining()}>Download for training</button>
+              </>
+            ) : (
               <>
                 Saved with footage. Moves are not recognised yet; open the replay to review the footage and enter moves.{' '}
                 <button className="btn" onClick={() => navigate(`/replay/${session.id}`)}>Open replay</button>
               </>
-            )}
+            ))}
           </p>
         </div>
+
+        <SmartCubePanel smart={smart} recording={recording} matches={cubeMatches} />
 
         {stream && (
           <div className="camera-calib">
@@ -257,6 +357,69 @@ export function CameraScreen() {
 
         <p className="status-tag" data-tone="experimental">Live move recognition is not available yet.</p>
       </section>
+    </div>
+  )
+}
+
+function SmartCubePanel({ smart, recording, matches }: { smart: ReturnType<typeof useSmartCube>; recording: boolean; matches: boolean | null }) {
+  const { link, facelets, battery } = smart
+  const [address, setAddress] = useState('')
+  const [badAddress, setBadAddress] = useState(false)
+  // a cube that connects but never reports its state is usually decrypting with a wrong address
+  const [silentLink, setSilentLink] = useState<typeof link | null>(null)
+  const silent = silentLink === link && !facelets
+  useEffect(() => {
+    if (link.status !== 'connected' || facelets) return
+    const id = window.setTimeout(() => setSilentLink(link), 4000)
+    return () => window.clearTimeout(id)
+  }, [link, facelets])
+
+  return (
+    <div className="camera-calib camera-cube">
+      <p className="camera-label">Smart cube</p>
+      {(link.status === 'off' || link.status === 'error') && (
+        <>
+          <p className="camera-note">Connect a GAN smart cube to record the exact moves alongside the video. Turn a face to wake the cube, then pick it in Chrome’s list.</p>
+          {link.status === 'error' && <p className="camera-error">The cube did not connect: {link.message}</p>}
+          <button className="btn" onClick={() => void smart.connect()}>Connect smart cube</button>
+        </>
+      )}
+      {link.status === 'connecting' && <p className="camera-note">Connecting…</p>}
+      {link.status === 'needs-address' && (
+        <form
+          className="camera-cube-address"
+          onSubmit={(e) => {
+            e.preventDefault()
+            setBadAddress(!smart.giveAddress(address))
+          }}
+        >
+          <p className="camera-note">
+            Chrome did not reveal the address of {link.deviceName}, which GAN cubes need for their encrypted messages. Type it once and PIVOT remembers it.
+            Or turn on <span className="t-condensed">chrome://flags/#enable-experimental-web-platform-features</span>, restart Chrome, and connect again; then the address is read automatically.
+          </p>
+          <label>
+            <span className="t-dim">Cube address</span>
+            <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="AB:12:CD:34:EF:56" spellCheck={false} autoComplete="off" />
+          </label>
+          {badAddress && <p className="camera-error">That is not an address. It has six pairs of letters A–F and digits.</p>}
+          <button className="btn btn-primary" type="submit">Connect</button>{' '}
+          <button className="btn btn-quiet" type="button" onClick={() => smart.giveAddress(null)}>Cancel</button>
+        </form>
+      )}
+      {link.status === 'connected' && (
+        <>
+          <dl>
+            <div><dt>Cube</dt><dd>{link.cube.name}</dd></div>
+            <div><dt>Battery</dt><dd>{battery != null ? `${battery}%` : '…'}</dd></div>
+            <div><dt>State</dt><dd>{!facelets ? 'waiting for the cube' : matches ? 'matches the scramble' : isSolved(fromFaceletString(facelets)) ? 'solved' : 'scrambled'}</dd></div>
+          </dl>
+          {facelets && matches === false && !recording && <p className="camera-note">The cube does not match the scramble shown. That is fine: PIVOT records the state the cube reports.</p>}
+          {silent && <p className="camera-error">The cube is connected but not answering. If you typed its address, it may be wrong: forget it and connect again.</p>}
+          <button className="btn btn-quiet" disabled={recording} onClick={() => void link.cube.markSolved().then(() => link.cube.requestState())} title="Use when the cube is solved in your hands but reports otherwise">Mark as solved</button>{' '}
+          <button className="btn btn-quiet" disabled={recording} onClick={() => void smart.disconnect()}>Disconnect</button>{' '}
+          {silent && <button className="btn btn-quiet" onClick={() => void smart.forget()}>Forget address</button>}
+        </>
+      )}
     </div>
   )
 }
