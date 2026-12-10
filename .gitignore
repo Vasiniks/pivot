@@ -11,3 +11,6 @@ assets/**
 !assets/**/
 !assets/README.md
 !assets/**/.gitkeep
+training/data/
+training/runs/
+__pycache__/
