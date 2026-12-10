@@ -7,3 +7,7 @@ dist
 coverage
 .playwright-mcp
 data/real/
+assets/**
+!assets/**/
+!assets/README.md
+!assets/**/.gitkeep
