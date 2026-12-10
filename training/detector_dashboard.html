@@ -116,11 +116,11 @@
   <section id="curves">
     <h2>Training curves</h2>
     <div class="charts" style="margin-top:12px">
-      <div class="panel"><h3>Held-out clips: cube found</h3><p>With the second look (zoomed re-check around the first answer) and without it.</p>
+      <div class="panel"><h3>Held-out clips: cube found</h3><p>With the second look (zoomed re-check around the first answer), the first look alone, and the first look without motion (no earlier frame), which shows what motion adds.</p>
         <div class="chart"><canvas id="c-hit"></canvas><div class="tip"></div></div><div class="legend" id="l-hit"></div></div>
       <div class="panel"><h3>False alarms and box fit</h3><p>False alarm: a confident box on a held-out frame where the teacher saw no cube. Box fit: average overlap with the teacher's box.</p>
         <div class="chart"><canvas id="c-fa"></canvas><div class="tip"></div></div><div class="legend" id="l-fa"></div></div>
-      <div class="panel"><h3>Steadiness over 10 fps sequences</h3><p>No labels needed: how much the box overlaps between consecutive frames, and the share of sequences where it finds a cube, with and without memory.</p>
+      <div class="panel"><h3>Steadiness over 10 fps sequences</h3><p>No labels needed: how much the box overlaps between consecutive frames, and the share of sequences where it finds a cube, with memory and motion, and with neither.</p>
         <div class="chart"><canvas id="c-stab"></canvas><div class="tip"></div></div><div class="legend" id="l-stab"></div></div>
       <div class="panel"><h3>Training loss</h3><p>Lower is better; log scale, smoothed. Centre: where the cube is. Size and offset: the box's extent and exact position.</p>
         <div class="chart"><canvas id="c-loss"></canvas><div class="tip"></div></div><div class="legend" id="l-loss"></div></div>
@@ -244,6 +244,7 @@ function renderTop(s) {
   $('headline').innerHTML = [
     ['Cube found (held-out clips)', o ? pct(o.final_hit) : '–', true],
     ['First look only', o ? pct(o.first_hit) : '–', true],
+    ['First look without motion', o && o.still_hit != null ? pct(o.still_hit) : '–', true],
     ['False alarms', o ? pct(o.false_alarm) : '–', true],
     ['Box fit (average overlap)', o ? pct(o.final_iou) : '–', true],
     ['Rendered cubes found', s.latest ? pct(s.latest.synth_hit) : '–'],
@@ -258,20 +259,21 @@ function renderCharts(s) {
   drawChart('c-hit', { xMax, y: (v) => v, fmt: (v) => pct(v), ticks: [[0, '0%'], [0.5, '50%'], [1, '100%']], series: [
     { name: 'found, with second look', color: '#2f3bd1', width: 2.2, pts: E.map((e) => [e.step, e.overall.final_hit]) },
     { name: 'found, first look only', color: '#2f3bd1', dash: [4, 3], pts: E.map((e) => [e.step, e.overall.first_hit]) },
+    { name: 'first look, without motion', color: '#b97800', dash: [2, 3], pts: E.map((e) => [e.step, e.overall.still_hit]) },
     { name: 'rendered cubes found', color: '#129e4f', pts: E.map((e) => [e.step, e.synth_hit]) }] })
   const le = E.at(-1)
-  legend('l-hit', [['with second look', '#2f3bd1', le ? pct(le.overall.final_hit) : '–'], ['first look only', '#2f3bd1', le ? pct(le.overall.first_hit) : '–', true], ['rendered cubes', '#129e4f', le ? pct(le.synth_hit) : '–']])
+  legend('l-hit', [['with second look', '#2f3bd1', le ? pct(le.overall.final_hit) : '–'], ['first look only', '#2f3bd1', le ? pct(le.overall.first_hit) : '–', true], ['without motion', '#b97800', le && le.overall.still_hit != null ? pct(le.overall.still_hit) : '–', true], ['rendered cubes', '#129e4f', le ? pct(le.synth_hit) : '–']])
   drawChart('c-fa', { xMax, y: (v) => v, fmt: (v) => pct(v), ticks: [[0, '0%'], [0.5, '50%'], [1, '100%']], series: [
     { name: 'false alarms', color: '#b97800', pts: E.map((e) => [e.step, e.overall.false_alarm]) },
     { name: 'box fit', color: '#1e2125', pts: E.map((e) => [e.step, e.overall.final_iou]) }] })
   legend('l-fa', [['false alarms', '#b97800', le ? pct(le.overall.false_alarm) : '–'], ['box fit', '#1e2125', le ? pct(le.overall.final_iou) : '–']])
   const sv = (e, m, k) => e.stability?.[m]?.[k]
   drawChart('c-stab', { xMax, y: (v) => v, fmt: (v) => pct(v), ticks: [[0, '0%'], [0.5, '50%'], [1, '100%']], series: [
-    { name: 'overlap between frames, with memory', color: '#2f3bd1', pts: E.map((e) => [e.step, sv(e, 'memory', 'stability')]) },
+    { name: 'overlap between frames, memory and motion', color: '#2f3bd1', pts: E.map((e) => [e.step, sv(e, 'memory', 'stability')]) },
     { name: 'overlap between frames, without', color: '#2f3bd1', dash: [4, 3], pts: E.map((e) => [e.step, sv(e, 'single', 'stability')]) },
-    { name: 'sequences with a cube, with memory', color: '#129e4f', pts: E.map((e) => [e.step, sv(e, 'memory', 'claimed')]) },
+    { name: 'sequences with a cube, memory and motion', color: '#129e4f', pts: E.map((e) => [e.step, sv(e, 'memory', 'claimed')]) },
     { name: 'sequences with a cube, without', color: '#129e4f', dash: [4, 3], pts: E.map((e) => [e.step, sv(e, 'single', 'claimed')]) }] })
-  legend('l-stab', [['overlap, memory', '#2f3bd1', le ? pct(sv(le, 'memory', 'stability')) : '–'], ['overlap, none', '#2f3bd1', le ? pct(sv(le, 'single', 'stability')) : '–', true], ['with a cube, memory', '#129e4f', le ? pct(sv(le, 'memory', 'claimed')) : '–'], ['with a cube, none', '#129e4f', le ? pct(sv(le, 'single', 'claimed')) : '–', true]])
+  legend('l-stab', [['overlap, memory and motion', '#2f3bd1', le ? pct(sv(le, 'memory', 'stability')) : '–'], ['overlap, none', '#2f3bd1', le ? pct(sv(le, 'single', 'stability')) : '–', true], ['with a cube, memory and motion', '#129e4f', le ? pct(sv(le, 'memory', 'claimed')) : '–'], ['with a cube, none', '#129e4f', le ? pct(sv(le, 'single', 'claimed')) : '–', true]])
   const LOSS = [[1, 'total', '#1e2125'], [2, 'centre', '#2f3bd1'], [3, 'size', '#b97800'], [4, 'offset', '#129e4f']]
   drawChart('c-loss', { xMax, y: (v) => (Math.log10(Math.max(v, 1e-3)) + 2) / 3.5, fmt: (v) => v.toFixed(3), ticks: [[0.01, '0.01'], [0.1, '0.1'], [1, '1'], [10, '10']], series: LOSS.map(([i, n, c]) => ({ name: n, color: c, pts: smooth(s.train.map((r) => [r[0], r[i]])) })) })
   const lt = s.train.at(-1)
@@ -305,7 +307,7 @@ function renderLabels(s) {
   $('label-facts').innerHTML = [
     ['Frames labelled by the teacher', d.teacher_frames.toLocaleString()],
     ['With a cube box', d.kinds.target.toLocaleString()], ['With no cube', d.kinds.empty.toLocaleString()], ['Set aside (unsure)', d.kinds.unsure.toLocaleString()],
-    ['Used for training', d.train_frames.toLocaleString()], ['Held-out clip frames', d.held_frames.toLocaleString()], ['Rendered images', d.renders.toLocaleString()],
+    ['Used for training', d.train_frames.toLocaleString()], ['With a frame 0.2 s earlier', d.with_prev != null ? `${d.with_prev.toLocaleString()} of ${(d.train_frames + d.held_frames).toLocaleString()}` : '–'], ['Held-out clip frames', d.held_frames.toLocaleString()], ['Rendered images', d.renders.toLocaleString()],
   ].map(([k, v]) => `<div class="fact">${k}<b>${v}</b></div>`).join('')
   const pc = d.precision_check
   $('precision').innerHTML = pc ? pc.checks.map((c) => `<tr><td>${esc(c.name)}</td><td class="n">${c.used}</td><td class="n">${c.correct}</td><td class="n">${c.wrong}</td><td class="n">${c.unclear}</td><td>${bar(c.correct / c.used)}</td></tr>`).join('') + `<tr><td colspan="6" class="muted" style="color:var(--graphite-1)">${esc(pc.method)} Remaining errors: ${esc(pc.remaining_errors)}</td></tr>` : '<tr><td colspan="6" class="empty">No manual check recorded.</td></tr>'

@@ -69,6 +69,9 @@ def main():
         category = rel.parts[1] if rel.parts[0] == "youtube" and len(rel.parts) > 2 else rel.parts[0]
         d = duration(v)
         n = max(1, int(d / args.every))
+        have = sum(1 for f in db["frames"].values() if f["clip"] == cid)
+        if have >= n - 1:  # labelled in an earlier run: skip without decoding the whole video
+            continue
         tmp = OUT / "frames" / f"_{cid}"
         tmp.mkdir(exist_ok=True)
         # decode all sample frames of the clip in one pass

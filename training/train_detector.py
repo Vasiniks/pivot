@@ -30,7 +30,7 @@ import torch
 import torch.nn.functional as F
 from PIL import Image, ImageDraw
 
-from detector import IN, OUT, STRIDE, CubeFinder, decode, iou
+from detector import IN, OUT, STRIDE, CubeFinder, decode, iou, motion_map
 from model import EMA
 
 ROOT = Path(__file__).resolve().parent
@@ -77,6 +77,12 @@ class Samples:
         return im, box, list(t.get("ignore", []))
 
     @staticmethod
+    def load_prev(key: str):
+        """The frame 0.2 s earlier (extract_prev.py), or None."""
+        p = REAL / "prev" / f"{key}.jpg"
+        return np.asarray(Image.open(p).convert("RGB")) if p.exists() else None
+
+    @staticmethod
     def load_synth(item):
         path, i, size, corners = item
         px = np.memmap(path, dtype=np.uint8, mode="r", offset=i * size * size * 3, shape=(size, size, 3))
@@ -91,8 +97,14 @@ class Samples:
         return im, [float(cx0), float(cy0), float(cx1), float(cy1)], []
 
 
-def crop_view(im: np.ndarray, box, ignore, rng: random.Random, zoom: bool):
-    """Whole frame (letterboxed) or a random zoomed square crop, to IN x IN. Returns image, box, ignore, (x0,y0,scale)."""
+def warp(im: np.ndarray, x0: float, y0: float, s: float) -> np.ndarray:
+    img = Image.fromarray(im).transform((IN, IN), Image.AFFINE, (1 / s, 0, x0, 0, 1 / s, y0), resample=Image.BILINEAR, fillcolor=(GREY, GREY, GREY))
+    return np.asarray(img)
+
+
+def crop_view(im: np.ndarray, box, ignore, rng: random.Random, zoom: bool, prev: np.ndarray | None = None):
+    """Whole frame (letterboxed) or a random zoomed square crop, to IN x IN; the earlier frame, if any, gets the same crop.
+    Returns image, earlier image or None, box, ignore, (x0,y0,scale)."""
     h, w = im.shape[:2]
     if not zoom:
         side = max(w, h)
@@ -107,7 +119,8 @@ def crop_view(im: np.ndarray, box, ignore, rng: random.Random, zoom: bool):
             x0 = rng.uniform(-0.1 * side, max(-0.1 * side, w - 0.9 * side))
             y0 = rng.uniform(-0.1 * side, max(-0.1 * side, h - 0.9 * side))
     s = IN / side
-    img = Image.fromarray(im).transform((IN, IN), Image.AFFINE, (1 / s, 0, x0, 0, 1 / s, y0), resample=Image.BILINEAR, fillcolor=(GREY, GREY, GREY))
+    img = warp(im, x0, y0, s)
+    pimg = warp(prev, x0, y0, s) if prev is not None else None
     tf = lambda b: [(b[0] - x0) * s, (b[1] - y0) * s, (b[2] - x0) * s, (b[3] - y0) * s]
     nb = None
     ign = [tf(b) for b in ignore]
@@ -120,7 +133,7 @@ def crop_view(im: np.ndarray, box, ignore, rng: random.Random, zoom: bool):
             nb = c
         elif inside > 0:
             ign.append(b)  # cut off at the crop edge: neither cube nor background
-    return np.asarray(img), nb, ign, (x0, y0, s)
+    return img, pimg, nb, ign, (x0, y0, s)
 
 
 class Stream(torch.utils.data.IterableDataset):
@@ -132,14 +145,19 @@ class Stream(torch.utils.data.IterableDataset):
         info = torch.utils.data.get_worker_info()
         rng = random.Random((info.id if info else 0) * 7919 + int(time.time() * 1000) % 100000)
         while True:
+            prev = None
             if rng.random() < self.real_share or not self.s.synth:
                 k = rng.choice(self.s.train)
                 im, box, ign = Samples.load_real(k, self.s.targets[k])
+                prev = Samples.load_prev(k)
             else:
                 im, box, ign = Samples.load_synth(rng.choice(self.s.synth))
-            img, b, ign, _ = crop_view(im, box, ign, rng, zoom=rng.random() < 0.6)
+            img, pimg, b, ign, _ = crop_view(im, box, ign, rng, zoom=rng.random() < 0.6, prev=prev)
+            if pimg is None:
+                pimg = img
             if rng.random() < 0.5:
                 img = img[:, ::-1].copy()
+                pimg = pimg[:, ::-1].copy()
                 flip = lambda q: [IN - q[2], q[1], IN - q[0], q[3]]
                 b = flip(b) if b is not None else None
                 ign = [flip(q) for q in ign]
@@ -148,6 +166,8 @@ class Stream(torch.utils.data.IterableDataset):
                 ig[j] = q
             yield (
                 torch.from_numpy(img.copy()),
+                torch.from_numpy(pimg.copy()),
+                torch.tensor(1.0 if prev is not None else 0.0),
                 torch.tensor(b if b is not None else [0, 0, 0, 0], dtype=torch.float32),
                 torch.tensor(1.0 if b is not None else 0.0),
                 torch.from_numpy(ig),
@@ -290,12 +310,27 @@ def to_frame(box, tf):
     return [box[0] / s + x0, box[1] / s + y0, box[2] / s + x0, box[3] / s + y0]
 
 
+def batch(arrs, dev):
+    return torch.from_numpy(np.stack(arrs)).to(dev).permute(0, 3, 1, 2).float() / 255
+
+
+def run_views(model, cur, prev, dev):
+    """Model outputs for aligned views; prev entries may be None (no motion for that image)."""
+    x = batch(cur, dev)
+    if prev is None:
+        return model(x)
+    has = torch.tensor([p is not None for p in prev], device=dev, dtype=torch.float32)
+    px = batch([p if p is not None else c for c, p in zip(cur, prev)], dev)
+    return model(x, None, motion_map(x, px, has))
+
+
 @torch.no_grad()
-def find(model, ims: list[np.ndarray], dev, second_look=True):
-    """Best box per frame (frame pixels) from the whole frame, then a second look around it."""
+def find(model, ims: list[np.ndarray], dev, second_look=True, prevs: list | None = None):
+    """Best box per frame (frame pixels) from the whole frame, then a second look around it.
+    prevs: the frames 0.2 s earlier (or None entries) for the motion input; None = no motion."""
     views = [letterbox(im) for im in ims]
-    x = torch.from_numpy(np.stack([v[0] for v in views])).to(dev).permute(0, 3, 1, 2).float() / 255
-    first = decode(*model(x), k=1, threshold=0.05)
+    pviews = [letterbox(p)[0] if p is not None else None for p in prevs] if prevs is not None else None
+    first = decode(*run_views(model, [v[0] for v in views], pviews, dev), k=1, threshold=0.05)
     res = []
     for im, (_, tf), bs in zip(ims, views, first):
         res.append({"first": (bs[0][0], to_frame(bs[0][1], tf)) if bs else None})
@@ -311,13 +346,12 @@ def find(model, ims: list[np.ndarray], dev, second_look=True):
                 continue
             cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
             x0, y0, s = cx - side / 2, cy - side / 2, IN / side
-            img = Image.fromarray(im).transform((IN, IN), Image.AFFINE, (1 / s, 0, x0, 0, 1 / s, y0), resample=Image.BILINEAR, fillcolor=(GREY, GREY, GREY))
-            crops.append((np.asarray(img), (x0, y0, s)))
+            p = prevs[i] if prevs is not None else None
+            crops.append((warp(im, x0, y0, s), (x0, y0, s), warp(p, x0, y0, s) if p is not None else None))
             idx.append(i)
         if crops:
-            x = torch.from_numpy(np.stack([c[0] for c in crops])).to(dev).permute(0, 3, 1, 2).float() / 255
-            second = decode(*model(x), k=1, threshold=0.05)
-            for i, (_, tf), bs in zip(idx, crops, second):
+            second = decode(*run_views(model, [c[0] for c in crops], [c[2] for c in crops] if prevs is not None else None, dev), k=1, threshold=0.05)
+            for i, (_, tf, _), bs in zip(idx, crops, second):
                 if bs and bs[0][0] >= 0.3:
                     res[i]["second"] = (bs[0][0], to_frame(bs[0][1], tf))
     for r in res:
@@ -336,10 +370,13 @@ def evaluate(model, samples: Samples, dev, previews):
     for i in range(0, len(keys), 24):
         chunk = keys[i : i + 24]
         ims = [Samples.load_real(k, samples.targets[k])[0] for k in chunk]
-        for k, im, r in zip(chunk, ims, find(model, ims, dev)):
+        prevs = [Samples.load_prev(k) for k in chunk]
+        plain = find(model, ims, dev, second_look=False)
+        for k, im, r, r0 in zip(chunk, ims, find(model, ims, dev, prevs=prevs), plain):
             t = samples.targets[k]
-            row = {"key": k, "category": t["category"], "kind": t["kind"]}
-            for stage in ("first", "final"):
+            r["still"] = r0["first"]
+            row = {"key": k, "category": t["category"], "kind": t["kind"], "has_prev": prevs[chunk.index(k)] is not None}
+            for stage in ("first", "final", "still"):
                 b = r[stage]
                 row[stage] = b
                 if t["kind"] == "target":
@@ -353,10 +390,11 @@ def evaluate(model, samples: Samples, dev, previews):
         tg = [r for r in rs if r["kind"] == "target"]
         em = [r for r in rs if r["kind"] == "empty"]
         out = {"frames": len(rs), "with_cube": len(tg), "without_cube": len(em)}
-        for stage in ("first", "final"):
+        for stage in ("first", "final", "still"):
             out[f"{stage}_hit"] = sum(r[f"{stage}_iou"] >= 0.5 for r in tg) / max(1, len(tg))
             out[f"{stage}_iou"] = sum(r[f"{stage}_iou"] for r in tg) / max(1, len(tg))
         out["false_alarm"] = sum(1 for r in em if r["final"] and r["final"][0] >= 0.5) / max(1, len(em)) if em else None
+        out["with_motion"] = sum(r["has_prev"] for r in rs) / max(1, len(rs))
         return out
 
     overall = summary(rows)
@@ -390,8 +428,12 @@ def evaluate(model, samples: Samples, dev, previews):
                 prev = [None] * len(group)
                 for t in range(L):
                     frames = [p["frames"][min(t, len(p["frames"]) - 1)] for p in group]
-                    x = torch.from_numpy(np.stack(frames)).to(dev).permute(0, 3, 1, 2).float() / 255
-                    out = model(x, mem.prior() if use_mem else None)
+                    x = batch(frames, dev)
+                    if use_mem and t >= 2:
+                        px = batch([p["frames"][min(t - 2, len(p["frames"]) - 1)] for p in group], dev)
+                        out = model(x, mem.prior(), motion_map(x, px))
+                    else:
+                        out = model(x, mem.prior() if use_mem else None)
                     if use_mem:
                         mem.update(*out)
                     boxes = decode(*out, k=1, threshold=0.3)
@@ -530,7 +572,8 @@ def main():
 
     samples = Samples()
     stats = label_stats()
-    live.update(data={**stats, "train_frames": len(samples.train), "held_frames": len(samples.held), "renders": len(samples.synth)})
+    with_prev = sum((REAL / "prev" / f"{k}.jpg").exists() for k in samples.train + samples.held)
+    live.update(data={**stats, "train_frames": len(samples.train), "held_frames": len(samples.held), "renders": len(samples.synth), "with_prev": with_prev})
     live.event(f"Real frames: {len(samples.train):,} for training, {len(samples.held):,} from held-out clips; {len(samples.synth):,} renders")
 
     # 10 fps preview sequences (letterboxed) for the stability check
@@ -555,12 +598,15 @@ def main():
     t0, seen, wait_acc, comp_acc, n_acc = time.time(), 0, 0.0, 0.0, 0
     for step in range(1, args.steps + 1):
         ta = time.time()
-        img, box, has, ign, n_ign = next(loader)
+        img, pimg, has_prev, box, has, ign, n_ign = next(loader)
         tb = time.time()
-        x = photometric(img.to(dev).permute(0, 3, 1, 2).float() / 255)
+        clean = img.to(dev).permute(0, 3, 1, 2).float() / 255
+        keep = has_prev.to(dev) * (torch.rand(clean.shape[0], device=dev) > 0.15).float()  # sometimes no earlier frame
+        motion = motion_map(clean, pimg.to(dev).permute(0, 3, 1, 2).float() / 255, keep)
+        x = photometric(clean)
         box, has, ign, n_ign = box.to(dev), has.to(dev), ign.to(dev), n_ign.to(dev)
         heat_t, weight, ix, iy, size_t, off_t = build_targets(box, has, ign, n_ign)
-        heat, size, off = model(x, simulate_memory(box, has))
+        heat, size, off = model(x, simulate_memory(box, has), motion)
         bi = torch.arange(x.shape[0], device=dev)
         l_heat = focal(heat, heat_t, weight)
         sel = has > 0
@@ -618,8 +664,8 @@ def main():
             (run_dir / "evals.json").write_text(json.dumps(evals))
             live.update(evals=[{k: v for k, v in e.items() if k != "by_category" and k != "by_size"} for e in evals], latest=res, best=best, checkpoint=ck, gallery=gallery, worst=worst_out, sequences=seqs, preview_step=step)
             st = res["stability"].get("memory", {})
-            live.event(f"Held-out: found {o['final_hit'] * 100:.0f}% (first look {o['first_hit'] * 100:.0f}%), false alarms {((o['false_alarm'] or 0) * 100):.0f}%, frame-to-frame overlap {st.get('stability', 0) * 100:.0f}% with memory")
-            print(f"step {step}: loss {loss.item():.3f} held-out hit {o['final_hit']:.3f} (first {o['first_hit']:.3f}) iou {o['final_iou']:.3f} false alarm {o['false_alarm']} renders {res['synth_hit']}", flush=True)
+            live.event(f"Held-out: found {o['final_hit'] * 100:.0f}% (first look {o['first_hit'] * 100:.0f}%, without motion {o['still_hit'] * 100:.0f}%), false alarms {((o['false_alarm'] or 0) * 100):.0f}%, frame-to-frame overlap {st.get('stability', 0) * 100:.0f}% with memory")
+            print(f"step {step}: loss {loss.item():.3f} held-out hit {o['final_hit']:.3f} (first {o['first_hit']:.3f}, no motion {o['still_hit']:.3f}) iou {o['final_iou']:.3f} false alarm {o['false_alarm']} renders {res['synth_hit']}", flush=True)
     live.update(status="finished", step=args.steps)
     live.event("Training finished")
     (run_dir / "DONE").write_text("ok")
