@@ -201,12 +201,14 @@ def photometric(x: torch.Tensor) -> torch.Tensor:
         use = r(b) < 0.35
         ker = torch.where(use[:, None, None], ker, F.one_hot(torch.tensor(k * k // 2, device=d), k * k).float().view(k, k)[None].expand(b, k, k))
         ker = ker / ker.sum((1, 2), keepdim=True)
-        x = F.conv2d(x.reshape(1, b * 3, IN, IN), ker.repeat_interleave(3, 0)[:, None], padding=k // 2, groups=b * 3).view(b, 3, IN, IN)
+        H, W = x.shape[-2:]
+        x = F.conv2d(x.reshape(1, b * 3, H, W), ker.repeat_interleave(3, 0)[:, None], padding=k // 2, groups=b * 3).view(b, 3, H, W)
     # low resolution for some images
     low = r(b) < 0.25
     if low.any():
-        f = int(IN * (0.3 + 0.4 * float(r(1))))
-        small = F.interpolate(F.interpolate(x, size=(f, f), mode="bilinear", align_corners=False), size=(IN, IN), mode="bilinear", align_corners=False)
+        H, W = x.shape[-2:]
+        f = 0.3 + 0.4 * float(r(1))
+        small = F.interpolate(F.interpolate(x, size=(int(H * f), int(W * f)), mode="bilinear", align_corners=False), size=(H, W), mode="bilinear", align_corners=False)
         x = torch.where(low[:, None, None, None], small, x)
     x = x + torch.randn_like(x) * (r(b, 1, 1, 1) * 0.04)
     return x.clamp(0, 1)

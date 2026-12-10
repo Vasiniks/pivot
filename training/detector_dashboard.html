@@ -96,7 +96,7 @@
 <body>
 <main>
   <div class="top">
-    <h1>Cube finder training</h1>
+    <h1 id="title">Cube finder training</h1>
     <span class="meta" id="meta"></span>
     <span class="pill" id="status">Connecting</span>
   </div>
@@ -232,6 +232,7 @@ const legend = (id, items) => { $(id).innerHTML = items.map(([n, c, v, dash]) =>
 const bar = (v, warn) => v == null ? '<span class="muted">–</span>' : `<div class="bar${warn ? ' warn' : ''}"><span><i style="width:${(Math.min(1, v) * 100).toFixed(1)}%"></i></span><b>${pct(v)}</b></div>`
 
 function renderTop(s) {
+  if (s.model_name) { $('title').textContent = `Cube finder training: ${s.model_name}`; document.title = `${s.model_name} training` }
   $('meta').textContent = `${s.run} · ${s.device || '…'}${s.params ? ` · ${(s.params / 1e6).toFixed(2)}M parameters` : ''} · batch ${s.batch}`
   $('status').textContent = { starting: 'Starting', training: 'Training', finished: 'Finished' }[s.status] || s.status
   $('status').className = 'pill ' + (s.status === 'training' ? 'on' : '')
@@ -276,7 +277,8 @@ function renderCharts(s) {
     { name: 'sequences with a cube, memory and motion', color: '#129e4f', pts: E.map((e) => [e.step, sv(e, 'memory', 'claimed')]) },
     { name: 'sequences with a cube, without', color: '#129e4f', dash: [4, 3], pts: E.map((e) => [e.step, sv(e, 'single', 'claimed')]) }] })
   legend('l-stab', [['overlap, memory and motion', '#2f3bd1', le ? pct(sv(le, 'memory', 'stability')) : '–'], ['overlap, none', '#2f3bd1', le ? pct(sv(le, 'single', 'stability')) : '–', true], ['with a cube, memory and motion', '#129e4f', le ? pct(sv(le, 'memory', 'claimed')) : '–'], ['with a cube, none', '#129e4f', le ? pct(sv(le, 'single', 'claimed')) : '–', true]])
-  const LOSS = [[1, 'total', '#1e2125'], [2, 'centre', '#2f3bd1'], [3, 'size', '#b97800'], [4, 'offset', '#129e4f']]
+  const LN = s.loss_names || ['total', 'centre', 'size', 'offset']
+  const LOSS = [[1, LN[0], '#1e2125'], [2, LN[1], '#2f3bd1'], [3, LN[2], '#b97800'], [4, LN[3], '#129e4f']]
   drawChart('c-loss', { xMax, y: (v) => (Math.log10(Math.max(v, 1e-3)) + 2) / 3.5, fmt: (v) => v.toFixed(3), ticks: [[0.01, '0.01'], [0.1, '0.1'], [1, '1'], [10, '10']], series: LOSS.map(([i, n, c]) => ({ name: n, color: c, pts: smooth(s.train.map((r) => [r[0], r[i]])) })) })
   const lt = s.train.at(-1)
   legend('l-loss', LOSS.map(([i, n, c]) => [n, c, lt ? lt[i].toFixed(3) : '–']))
