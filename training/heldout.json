@@ -1,0 +1,4 @@
+{
+  "note": "Clips never used for self-training, so the dashboard can compare clips the model learned from with clips it has not seen. Matched against the start of the file name (YouTube id or file stem).",
+  "clips": ["pb", "rIrpqdqqs6c", "io3NV74dhmc", "1Xbpw5Y3g0E", "DY1fDgeF6so", "NZFp19FcdtQ"]
+}

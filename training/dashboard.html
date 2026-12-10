@@ -4,193 +4,478 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CubeNet training</title>
+<link rel="icon" href="data:,">
 <style>
   :root {
     --alu-0: #f3f4f5; --alu-1: #e4e6e8; --alu-2: #d3d6d9; --alu-3: #b4b9be;
-    --graphite-1: #565b62; /* darker than the app token so small text on aluminium meets 4.5:1 */ --graphite-2: #3c4147; --graphite-3: #1e2125;
-    --ink: #2f3bd1; --amber: #b97800;
-    --st-green: #129e4f; --st-red: #cf232c; --st-orange: #f07812; --st-blue: #1e5ccc;
+    /* darker than the app token so small text on aluminium meets 4.5:1 */
+    --graphite-1: #565b62; --graphite-2: #3c4147; --graphite-3: #1e2125;
+    --ink: #2f3bd1; --ink-soft: #2f3bd11f; --amber: #b97800; --amber-soft: #b978001f;
+    --green: #129e4f; --orange: #f07812;
     --font: 'Archivo Variable', 'Archivo', system-ui, sans-serif;
+    --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--alu-1); color: var(--graphite-2); font: 15px/1.45 var(--font); }
-  main { max-width: 1240px; margin: 0 auto; padding: 28px 24px 64px; }
-  header { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
-  h1 { margin: 0; font-size: 1.75rem; font-weight: 650; color: var(--graphite-3); letter-spacing: -0.01em; }
-  .run { color: var(--graphite-1); font-size: 0.8125rem; }
-  .status { margin-left: auto; font-size: 0.8125rem; color: var(--graphite-1); }
-  .status b { color: var(--graphite-3); font-weight: 600; }
-  .progress { height: 6px; background: var(--alu-2); border-radius: 3px; margin: 14px 0 6px; overflow: hidden; }
-  .progress > div { height: 100%; background: var(--ink); width: 0; transition: width 0.6s cubic-bezier(0.2, 0.8, 0.2, 1); }
-  .facts { display: flex; gap: 28px; flex-wrap: wrap; font-size: 0.8125rem; color: var(--graphite-1); }
-  .facts span b { color: var(--graphite-3); font-weight: 600; font-variant-numeric: tabular-nums; }
-  .charts { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 22px; }
-  .panel { background: var(--alu-0); border-radius: 6px; padding: 14px 16px 12px; }
-  .panel h2 { margin: 0 0 2px; font-size: 0.9375rem; font-weight: 600; color: var(--graphite-3); }
-  .panel p { margin: 0 0 8px; font-size: 0.75rem; color: var(--graphite-1); }
-  canvas { width: 100%; height: 220px; display: block; }
-  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 0.75rem; color: var(--graphite-1); margin-top: 6px; }
+  main { max-width: 1280px; margin: 0 auto; padding: 28px 24px 72px; }
+  h1, h2, h3 { color: var(--graphite-3); margin: 0; }
+  h1 { font-size: 1.75rem; font-weight: 650; letter-spacing: -0.01em; }
+  h2 { font-size: 1.25rem; font-weight: 600; }
+  h3 { font-size: 0.9375rem; font-weight: 600; }
+  .num { font-variant-numeric: tabular-nums; }
+  .muted { color: var(--graphite-1); }
+
+  /* header */
+  .top { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+  .top .meta { font-size: 0.8125rem; color: var(--graphite-1); }
+  .pill { margin-left: auto; font-size: 0.8125rem; font-weight: 600; color: var(--graphite-3); display: inline-flex; align-items: center; gap: 7px; }
+  .pill::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--alu-3); }
+  .pill.training::before { background: var(--green); }
+  .pill.lost::before { background: var(--amber); }
+  .progress { height: 6px; background: var(--alu-2); border-radius: 3px; margin: 14px 0 12px; overflow: hidden; }
+  .progress > div { height: 100%; background: var(--ink); width: 0; transition: width 0.6s var(--ease-out); }
+  .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px 20px; }
+  .fact { font-size: 0.75rem; color: var(--graphite-1); }
+  .fact b { display: block; font-size: 0.9375rem; font-weight: 600; color: var(--graphite-3); font-variant-numeric: tabular-nums; }
+
+  /* panels and charts */
+  .charts { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 24px; }
+  .panel { background: var(--alu-0); border-radius: 6px; padding: 14px 16px 12px; position: relative; }
+  .panel > p { margin: 2px 0 8px; font-size: 0.75rem; color: var(--graphite-1); }
+  .chart { position: relative; }
+  canvas { width: 100%; height: 200px; display: block; }
+  .tip { position: absolute; top: 4px; pointer-events: none; background: var(--graphite-3); color: var(--alu-0); font-size: 0.75rem; line-height: 1.4; padding: 6px 8px; border-radius: 4px; white-space: nowrap; display: none; z-index: 2; }
+  .tip b { font-weight: 600; }
+  .legend { display: flex; gap: 6px 14px; flex-wrap: wrap; font-size: 0.75rem; color: var(--graphite-1); margin-top: 6px; }
   .legend i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
   .legend b { color: var(--graphite-3); font-weight: 600; font-variant-numeric: tabular-nums; }
-  section { margin-top: 30px; }
-  section h2 { margin: 0; font-size: 1.25rem; font-weight: 600; color: var(--graphite-3); }
-  section > p { margin: 2px 0 12px; font-size: 0.8125rem; color: var(--graphite-1); max-width: 72ch; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; }
-  figure { margin: 0; }
-  figure img { width: 100%; aspect-ratio: 1; display: block; border-radius: 4px; background: var(--alu-2); }
-  figcaption { font-size: 0.75rem; color: var(--graphite-1); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  section { margin-top: 36px; }
+  section > p { margin: 3px 0 12px; font-size: 0.8125rem; color: var(--graphite-1); max-width: 78ch; }
+
+  /* breakdown table */
+  table { width: 100%; border-collapse: collapse; font-size: 0.8125rem; background: var(--alu-0); border-radius: 6px; overflow: hidden; }
+  th { text-align: left; font-weight: 600; color: var(--graphite-3); padding: 9px 12px; border-bottom: 1px solid var(--alu-2); font-size: 0.75rem; }
+  td { padding: 8px 12px; border-bottom: 1px solid var(--alu-1); vertical-align: middle; }
+  tr:last-child td { border-bottom: 0; }
+  td.n { text-align: right; color: var(--graphite-1); font-variant-numeric: tabular-nums; width: 70px; }
+  .bar { display: flex; align-items: center; gap: 8px; min-width: 110px; }
+  .bar span { flex: 1; height: 5px; background: var(--alu-2); border-radius: 3px; overflow: hidden; }
+  .bar span i { display: block; height: 100%; background: var(--ink); border-radius: 3px; }
+  .bar b { font-weight: 500; width: 44px; text-align: right; font-variant-numeric: tabular-nums; color: var(--graphite-3); }
+  tbody tr:first-child td { font-weight: 600; }
+
+  /* image grids */
+  .controls { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+  .chip { font: inherit; font-size: 0.8125rem; border: 1px solid var(--alu-3); background: var(--alu-0); color: var(--graphite-2); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  .chip[aria-pressed="true"] { background: var(--graphite-3); border-color: var(--graphite-3); color: var(--alu-0); }
+  .chip:focus-visible, figure button:focus-visible, .close:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .sep { width: 1px; background: var(--alu-3); margin: 2px 6px; }
   .key { display: flex; gap: 18px; flex-wrap: wrap; font-size: 0.75rem; color: var(--graphite-1); margin-bottom: 12px; }
   .key span::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 6px; vertical-align: -1px; border-radius: 50%; }
   .key .k-mask::before { background: #2f3bd170; border-radius: 2px; }
   .key .k-corner::before { border: 2px solid #f2c919; width: 8px; height: 8px; }
   .key .k-tile::before { background: #fff; border: 1px solid var(--graphite-3); width: 6px; height: 6px; }
-  .empty { color: var(--graphite-1); font-size: 0.8125rem; padding: 18px 0; }
-  @media (max-width: 760px) { .charts { grid-template-columns: 1fr; } .status { margin-left: 0; } }
+  .group-title { display: flex; align-items: baseline; gap: 10px; margin: 18px 0 8px; }
+  .group-title span { font-size: 0.75rem; color: var(--graphite-1); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 12px; }
+  figure { margin: 0; }
+  figure button { all: unset; display: block; width: 100%; cursor: zoom-in; border-radius: 4px; }
+  figure img { width: 100%; aspect-ratio: 1; display: block; border-radius: 4px; background: var(--alu-2); }
+  figcaption { font-size: 0.75rem; color: var(--graphite-1); margin-top: 4px; line-height: 1.35; }
+  figcaption .t { color: var(--graphite-2); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tag { display: inline-block; font-size: 0.6875rem; font-weight: 600; padding: 1px 6px; border-radius: 4px; margin-top: 3px; }
+  .tag.yes { background: var(--ink-soft); color: var(--ink); }
+  .tag.no { background: var(--alu-2); color: var(--graphite-2); }
+  .empty { color: var(--graphite-1); font-size: 0.8125rem; padding: 16px 0; }
+
+  /* data + log */
+  .two { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; align-items: start; }
+  .stat-line { display: flex; gap: 24px; flex-wrap: wrap; margin: 4px 0 12px; }
+  .log { background: var(--alu-0); border-radius: 6px; padding: 6px 0; max-height: 360px; overflow: auto; font-size: 0.8125rem; }
+  .log div { display: grid; grid-template-columns: 70px 70px 1fr; gap: 8px; padding: 5px 14px; }
+  .log div span:nth-child(-n+2) { color: var(--graphite-1); font-variant-numeric: tabular-nums; }
+
+  /* detail dialog */
+  dialog { border: 0; border-radius: 8px; padding: 20px 22px; max-width: min(1160px, 94vw); width: 100%; background: var(--alu-0); color: var(--graphite-2); }
+  dialog::backdrop { background: #1e212599; }
+  .d-head { display: flex; gap: 12px; align-items: baseline; }
+  .d-head p { margin: 2px 0 0; font-size: 0.8125rem; color: var(--graphite-1); }
+  .close { margin-left: auto; font: inherit; font-size: 0.8125rem; border: 1px solid var(--alu-3); background: var(--alu-0); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  .maps { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-top: 8px; }
+  .strip { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; margin-top: 8px; }
+  .strip img { width: 100%; aspect-ratio: 1; display: block; border-radius: 3px; }
+  .d-row { margin-top: 16px; }
+  .d-row h3 { font-size: 0.8125rem; }
+  .d-row p { margin: 1px 0 0; font-size: 0.75rem; color: var(--graphite-1); }
+  .maps img { width: 100%; aspect-ratio: 1; display: block; border-radius: 4px; image-rendering: pixelated; background: var(--alu-2); }
+  .maps figcaption { font-size: 0.75rem; }
+  .d-stats { display: flex; gap: 24px; flex-wrap: wrap; margin-top: 14px; }
+
+  @media (max-width: 860px) {
+    .charts, .two { grid-template-columns: 1fr; }
+    .maps { grid-template-columns: repeat(2, 1fr); }
+    .pill { margin-left: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) { .progress > div { transition: none; } }
 </style>
 </head>
 <body>
 <main>
-  <header>
+  <div class="top">
     <h1>CubeNet training</h1>
-    <span class="run" id="run"></span>
-    <span class="status" id="status">Connecting…</span>
-  </header>
-  <div class="progress"><div id="bar"></div></div>
+    <span class="meta" id="meta"></span>
+    <span class="pill" id="status">Connecting</span>
+  </div>
+  <div class="progress" role="progressbar" aria-label="Training progress" id="bar-wrap"><div id="bar"></div></div>
   <div class="facts" id="facts"></div>
 
   <div class="charts">
     <div class="panel">
-      <h2>Training loss</h2>
-      <p>Lower is better. Log scale.</p>
-      <canvas id="loss"></canvas>
-      <div class="legend" id="lossLegend"></div>
+      <h3>Training loss</h3>
+      <p>How wrong the model is on the images it trains on. Lower is better; log scale, smoothed.</p>
+      <div class="chart"><canvas id="c-loss"></canvas><div class="tip"></div></div>
+      <div class="legend" id="l-loss"></div>
     </div>
     <div class="panel">
-      <h2>Held-out rendered images</h2>
-      <p>Scores on 256 rendered images the model never trains on. Higher is better.</p>
-      <canvas id="val"></canvas>
-      <div class="legend" id="valLegend"></div>
+      <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap"><h3>Held-out rendered images</h3><div class="controls mem-toggle" style="margin:0 0 0 auto"></div></div>
+      <p>Scored against the true answers on rendered images the model never trains on. Higher is better. <span class="mem-note"></span></p>
+      <div class="chart"><canvas id="c-val"></canvas><div class="tip"></div></div>
+      <div class="legend" id="l-val"></div>
+    </div>
+    <div class="panel">
+      <h3>Real frames where the model claims a cube</h3>
+      <p>Not accuracy: these frames have no labels, and a claim can be wrong. Each frame is the last of 8 (0.8 s) run in order, so the model carries memory into it; the dashed line is the same frames seen alone.</p>
+      <div class="chart"><canvas id="c-real"></canvas><div class="tip"></div></div>
+      <div class="legend" id="l-real"></div>
+    </div>
+    <div class="panel">
+      <h3>Learning rate and gradient size</h3>
+      <p>The step size the optimiser takes, and how large each update would be before clipping at 10. Each line is scaled to its own peak.</p>
+      <div class="chart"><canvas id="c-opt"></canvas><div class="tip"></div></div>
+      <div class="legend" id="l-opt"></div>
     </div>
   </div>
 
   <section>
-    <h2>Real footage</h2>
-    <p>No labels exist for these frames yet, so there is no score: judge by eye whether the
-      highlighted area covers the cube and the rings sit on its corners. The model has only
-      seen rendered cubes so far.</p>
-    <div class="key"><span class="k-mask">cube area</span><span class="k-corner">corner</span><span class="k-tile">tile centre</span></div>
-    <div class="grid" id="real"><div class="empty">The first previews appear after the first evaluation.</div></div>
+    <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap"><h2>Held-out scores by condition</h2><div class="controls mem-toggle" style="margin:0 0 0 auto"></div></div>
+    <p id="groups-note">From the latest evaluation. Corners count as found within 6 px of the truth, tile centres within 5 px (in a 256 px image).</p>
+    <table>
+      <thead><tr><th>Condition</th><th style="text-align:right">Images</th><th>Cube area overlap</th><th>Corners found</th><th>Corners correct</th><th>Tiles found</th><th>Tiles correct</th></tr></thead>
+      <tbody id="groups"><tr><td colspan="7" class="empty">Appears after the first evaluation.</td></tr></tbody>
+    </table>
   </section>
 
   <section>
-    <h2>Rendered, held out</h2>
-    <p>The kind of image the model trains on.</p>
+    <h2>Real footage</h2>
+    <p>Frames from your clips, centre-cropped to a square. Each is the last of 8 frames (0.8 s) the model ran through in order, carrying memory of where the cube was. The model has only trained on rendered cubes, so this is the honest test of whether it carries over. Select a frame to see the sequence, the memory it used, and its output with and without memory. In wide competition shots the cube is only a few pixels across at this size.</p>
+    <div class="key"><span class="k-mask">cube area</span><span class="k-corner">corner</span><span class="k-tile">tile centre</span></div>
+    <div class="controls" id="filters"></div>
+    <div id="real"><div class="empty">The first frames appear after the first evaluation.</div></div>
+  </section>
+
+  <section>
+    <h2>Hardest held-out renders</h2>
+    <p>The eight held-out images the model currently does worst on (lowest mix of cube area overlap and corner score).</p>
+    <div class="grid" id="hardest"></div>
+  </section>
+
+  <section>
+    <h2>Held-out renders</h2>
+    <p>The same eight images every time, to watch them improve.</p>
     <div class="grid" id="synth"></div>
   </section>
-</main>
-<script>
-const LOSS = [
-  { i: 1, name: 'total', color: '#1e2125' },
-  { i: 2, name: 'cube area', color: '#2f3bd1' },
-  { i: 3, name: 'corners', color: '#b97800' },
-  { i: 4, name: 'tile centres', color: '#129e4f' },
-]
-const VAL = [
-  { key: 'mask_iou', name: 'cube area overlap', color: '#2f3bd1' },
-  { key: 'corner_recall', name: 'corners found', color: '#b97800' },
-  { key: 'corner_precision', name: 'corners correct', color: '#f07812' },
-  { key: 'tile_recall', name: 'tiles found', color: '#129e4f' },
-]
-const $ = (id) => document.getElementById(id)
-let shownPreview = -2
 
-function setupCanvas(c) {
+  <section class="two">
+    <div>
+      <h2>Data</h2>
+      <div class="stat-line" id="data-stats"></div>
+      <p class="muted" style="font-size:0.8125rem;margin:0 0 10px;max-width:70ch">Your footage is not used for training yet: training needs the cube's corners marked in each frame, and no frames are marked so far. The published move reconstructions will measure end-to-end move accuracy on the clips they cover.</p>
+      <table>
+        <thead><tr><th>Footage</th><th style="text-align:right">Clips</th><th style="text-align:right">Minutes</th><th style="text-align:right">Frames shown</th><th style="text-align:right">With move reconstruction</th></tr></thead>
+        <tbody id="catalogue"></tbody>
+      </table>
+    </div>
+    <div>
+      <h2>Log</h2>
+      <p style="margin:3px 0 10px">Newest first.</p>
+      <div class="log" id="log"></div>
+    </div>
+  </section>
+</main>
+
+<dialog id="detail" aria-labelledby="d-title">
+  <div class="d-head">
+    <div><h2 id="d-title"></h2><p id="d-sub"></p></div>
+    <button class="close" id="d-close">Close</button>
+  </div>
+  <div id="d-body"></div>
+  <div class="d-stats facts" id="d-stats"></div>
+</dialog>
+
+<script>
+const $ = (id) => document.getElementById(id)
+const CATEGORY = { own: 'Your recordings', competition: 'Competition', 'monkey-league-s6': 'Monkey League S6', 'pov-other-angles': 'POV and other angles', 'semi-famous-recon': 'Breakdowns with reconstructions', wr: 'World records', other: 'Other' }
+const CAT_COLOURS = ['#2f3bd1', '#b97800', '#129e4f', '#cf232c', '#7a3fb0', '#1e8a9e', '#6b7178']
+const pct = (v, d = 1) => (v * 100).toFixed(d) + '%'
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+const dur = (s) => s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : s >= 60 ? `${Math.round(s / 60)} min` : `${Math.round(s)} s`
+const clock = (t) => t == null ? '' : `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`
+let S = null
+let shownPreview = -2
+const filter = { claim: 'all', cat: 'all' }
+let useMemory = true
+
+/* ---------- charts with hover readout ---------- */
+const charts = {}
+function drawChart(id, cfg) {
+  const c = $(id), wrap = c.parentElement, tip = wrap.querySelector('.tip')
+  charts[id] = cfg
   const r = window.devicePixelRatio || 1
   const w = c.clientWidth, h = c.clientHeight
-  if (c.width !== w * r) { c.width = w * r; c.height = h * r }
+  if (c.width !== Math.round(w * r) || c.height !== Math.round(h * r)) { c.width = Math.round(w * r); c.height = Math.round(h * r) }
   const g = c.getContext('2d')
   g.setTransform(r, 0, 0, r, 0, 0)
   g.clearRect(0, 0, w, h)
-  return { g, w, h }
-}
-
-function chart(c, series, xMax, yFn, ticks) {
-  const { g, w, h } = setupCanvas(c)
-  const L = 36, R = 6, T = 6, B = 18
+  const L = 40, R = 8, T = 6, B = 18
+  const X = (x) => L + (x / cfg.xMax) * (w - L - R)
+  const Y = (v) => T + (1 - Math.min(1, Math.max(0, cfg.y(v)))) * (h - T - B)
   g.font = '11px system-ui'; g.fillStyle = '#565b62'; g.strokeStyle = '#d3d6d9'; g.lineWidth = 1
-  for (const [v, label] of ticks) {
-    const y = T + (1 - yFn(v)) * (h - T - B)
-    g.beginPath(); g.moveTo(L, y); g.lineTo(w - R, y); g.stroke()
-    g.fillText(label, 2, y + 4)
-  }
-  g.fillText('0', L, h - 4)
-  const xl = xMax >= 1000 ? (xMax / 1000).toFixed(xMax >= 10000 ? 0 : 1) + 'k' : String(xMax)
+  for (const [v, label] of cfg.ticks) { const y = Y(v); g.beginPath(); g.moveTo(L, y); g.lineTo(w - R, y); g.stroke(); g.fillText(label, 2, y + 4) }
+  g.fillText('step 0', L, h - 4)
+  const xl = cfg.xMax >= 1000 ? (cfg.xMax / 1000).toFixed(cfg.xMax % 1000 ? 1 : 0) + 'k' : String(cfg.xMax)
   g.fillText(xl, w - R - g.measureText(xl).width, h - 4)
-  for (const s of series) {
+  for (const s of cfg.series) {
     if (!s.pts.length) continue
-    g.strokeStyle = s.color; g.lineWidth = 1.6; g.beginPath()
-    s.pts.forEach(([x, v], k) => {
-      const px = L + (x / xMax) * (w - L - R)
-      const py = T + (1 - Math.min(1, Math.max(0, yFn(v)))) * (h - T - B)
-      k ? g.lineTo(px, py) : g.moveTo(px, py)
+    g.strokeStyle = s.color; g.lineWidth = s.width || 1.6; g.setLineDash(s.dash || []); g.beginPath()
+    s.pts.forEach(([x, v], k) => (k ? g.lineTo(X(x), Y(v)) : g.moveTo(X(x), Y(v))))
+    g.stroke(); g.setLineDash([])
+    if (s.pts.length === 1) { g.fillStyle = s.color; g.beginPath(); g.arc(X(s.pts[0][0]), Y(s.pts[0][1]), 2.5, 0, 7); g.fill() }
+  }
+  if (cfg.hover != null) {
+    g.strokeStyle = '#1e2125'; g.lineWidth = 1; g.beginPath(); g.moveTo(X(cfg.hover), T); g.lineTo(X(cfg.hover), h - B); g.stroke()
+  }
+  cfg.geom = { L, R, w }
+  if (!wrap.dataset.bound) {
+    wrap.dataset.bound = '1'
+    c.addEventListener('mousemove', (e) => {
+      const cf = charts[id]; if (!cf || !cf.geom) return
+      const rect = c.getBoundingClientRect()
+      const xs = cf.series.flatMap((s) => s.pts.map((p) => p[0]))
+      if (!xs.length) return
+      const want = ((e.clientX - rect.left - cf.geom.L) / (cf.geom.w - cf.geom.L - cf.geom.R)) * cf.xMax
+      const x = xs.reduce((a, b) => (Math.abs(b - want) < Math.abs(a - want) ? b : a))
+      const rows = cf.series.map((s) => {
+        const p = s.pts.reduce((a, b) => (Math.abs(b[0] - x) < Math.abs(a[0] - x) ? b : a), s.pts[0])
+        return p ? `<div><i style="display:inline-block;width:8px;height:3px;background:${s.color};margin-right:5px;vertical-align:middle"></i>${esc(s.name)} <b>${cf.fmt(s.raw ? s.raw(p) : p[1])}</b></div>` : ''
+      }).join('')
+      tip.innerHTML = `<div><b>step ${x.toLocaleString()}</b></div>${rows}`
+      tip.style.display = 'block'
+      const left = e.clientX - rect.left
+      tip.style.left = (left > rect.width / 2 ? left - tip.offsetWidth - 12 : left + 12) + 'px'
+      cf.hover = x; drawChart(id, cf)
     })
-    g.stroke()
+    c.addEventListener('mouseleave', () => { tip.style.display = 'none'; const cf = charts[id]; if (cf) { cf.hover = null; drawChart(id, cf) } })
   }
 }
 
 function smooth(pts, k = 8) {
-  return pts.map((p, i) => {
-    const a = pts.slice(Math.max(0, i - k), i + 1)
-    return [p[0], a.reduce((s, q) => s + q[1], 0) / a.length]
-  })
+  return pts.map((p, i) => { const a = pts.slice(Math.max(0, i - k), i + 1); return [p[0], a.reduce((s, q) => s + q[1], 0) / a.length] })
+}
+function legend(id, items) {
+  $(id).innerHTML = items.map(([name, color, value, dash]) => `<span><i style="background:${dash ? `repeating-linear-gradient(90deg,${color} 0 3px,transparent 3px 5px)` : color}"></i>${esc(name)} <b>${value}</b></span>`).join('')
 }
 
-function render(s) {
-  $('run').textContent = `${s.run} · ${s.device || '…'}${s.params ? ` · ${(s.params / 1e6).toFixed(2)}M parameters` : ''}`
-  const pct = s.total ? s.step / s.total : 0
-  $('bar').style.width = (pct * 100).toFixed(2) + '%'
-  const label = { starting: 'Starting', 'waiting for training data': 'Waiting for training data', training: 'Training', finished: 'Finished' }[s.status] || s.status
-  $('status').innerHTML = `<b>${label}</b>`
-  const remaining = s.images_per_s ? ((s.total - s.step) * 32) / s.images_per_s : 0
-  const eta = remaining > 0 ? (remaining > 3600 ? `${(remaining / 3600).toFixed(1)} h` : `${Math.ceil(remaining / 60)} min`) : '–'
+function renderCharts(s) {
+  const xMax = Math.max(s.total, 1)
+  const LOSS = [[1, 'total', '#1e2125'], [2, 'cube area', '#2f3bd1'], [3, 'corners', '#b97800'], [4, 'tile centres', '#129e4f']]
+  const logY = (v) => (Math.log10(Math.max(v, 1e-3)) + 2) / 3.5
+  drawChart('c-loss', { xMax, y: logY, fmt: (v) => v.toFixed(3), ticks: [[0.01, '0.01'], [0.1, '0.1'], [1, '1'], [10, '10']],
+    series: LOSS.map(([i, name, color]) => ({ name, color, pts: smooth(s.train.map((r) => [r[0], r[i]])) })), hover: charts['c-loss']?.hover })
+  const last = s.train.at(-1)
+  legend('l-loss', LOSS.map(([i, n, c]) => [n, c, last ? last[i].toFixed(3) : '–']))
+
+  const valHist = useMemory ? s.val_memory : s.val
+  const VAL = [['mask_iou', 'cube area overlap', '#2f3bd1'], ['corner_recall', 'corners found', '#b97800'], ['corner_precision', 'corners correct', '#f07812', [4, 3]], ['tile_recall', 'tiles found', '#129e4f'], ['tile_precision', 'tiles correct', '#129e4f', [4, 3]]]
+  drawChart('c-val', { xMax, y: (v) => v, fmt: (v) => pct(v), ticks: [[0, '0%'], [0.5, '50%'], [1, '100%']],
+    series: VAL.map(([k, name, color, dash]) => ({ name, color, dash, pts: valHist.map(([st, m]) => [st, m[k]]) })), hover: charts['c-val']?.hover })
+  const lv = valHist.at(-1)
+  legend('l-val', VAL.map(([k, n, c, d]) => [n, c, lv ? pct(lv[1][k]) : '–', d]))
+
+  const cats = [...new Set(s.real_rate.flatMap((r) => Object.keys(r[2])))]
+  const realSeries = [{ name: 'all real frames', color: '#1e2125', width: 2.2, pts: s.real_rate.map((r) => [r[0], r[1]]) },
+    { name: 'all, without memory', color: '#1e2125', width: 1.2, dash: [4, 3], pts: s.real_rate.map((r) => [r[0], r[3] ?? 0]) },
+    ...cats.map((c, k) => ({ name: CATEGORY[c] || c, color: CAT_COLOURS[k % CAT_COLOURS.length], width: 1.2, pts: s.real_rate.map((r) => [r[0], r[2][c] ?? 0]) }))]
+  drawChart('c-real', { xMax, y: (v) => v, fmt: (v) => pct(v, 0), ticks: [[0, '0%'], [0.5, '50%'], [1, '100%']], series: realSeries, hover: charts['c-real']?.hover })
+  const lr = s.real_rate.at(-1)
+  legend('l-real', realSeries.map((x, k) => [x.name, x.color, lr ? pct(k === 0 ? lr[1] : k === 1 ? lr[3] ?? 0 : lr[2][cats[k - 2]] ?? 0, 0) : '–', x.dash]))
+
+  const lrMax = Math.max(1e-9, ...s.train.map((r) => r[5] || 0)), gMax = Math.max(1e-9, ...s.train.map((r) => r[6] || 0))
+  drawChart('c-opt', { xMax, y: (v) => v, fmt: (v) => v, ticks: [[0, '0'], [0.5, '½ peak'], [1, 'peak']],
+    series: [
+      { name: 'learning rate', color: '#2f3bd1', pts: s.train.map((r) => [r[0], (r[5] || 0) / lrMax]), raw: (p) => (p[1] * lrMax).toExponential(2) },
+      { name: 'gradient size', color: '#b97800', pts: smooth(s.train.map((r) => [r[0], (r[6] || 0) / gMax])), raw: (p) => (p[1] * gMax).toFixed(2) },
+    ], hover: charts['c-opt']?.hover })
+  legend('l-opt', [['learning rate', '#2f3bd1', s.lr ? s.lr.toExponential(2) : '–'], ['gradient size', '#b97800', s.grad_norm ? s.grad_norm.toFixed(2) : '–']])
+}
+
+/* ---------- header ---------- */
+function renderHeader(s) {
+  $('meta').textContent = `${s.run} · ${s.device || '…'}${s.params ? ` · ${(s.params / 1e6).toFixed(2)}M parameters` : ''} · batch ${s.batch}`
+  const labels = { starting: 'Starting', 'waiting for training data': 'Waiting for training data', training: 'Training', finished: 'Finished' }
+  $('status').textContent = labels[s.status] || s.status
+  $('status').className = 'pill ' + (s.status === 'training' ? 'training' : '')
+  const p = s.total ? s.step / s.total : 0
+  $('bar').style.width = (p * 100).toFixed(2) + '%'
+  $('bar-wrap').setAttribute('aria-valuenow', String(Math.round(p * 100)))
+  const elapsed = Date.now() / 1000 - s.started
+  const left = s.images_per_s ? ((s.total - s.step) * s.batch) / s.images_per_s : 0
+  const ago = (t) => (t ? dur(Date.now() / 1000 - t) + ' ago' : '–')
   $('facts').innerHTML = [
     ['Step', `${s.step.toLocaleString()} of ${s.total.toLocaleString()}`],
-    ['Speed', `${s.images_per_s.toFixed(0)} images/s`],
-    ['Time left', s.status === 'training' ? eta : '–'],
-    ['Training images', s.train_images.toLocaleString()],
-  ].map(([k, v]) => `<span>${k} <b>${v}</b></span>`).join('')
-
-  const xMax = Math.max(s.total, 1)
-  const lossSeries = LOSS.map((d) => ({ ...d, pts: smooth(s.train.map((r) => [r[0], r[d.i]])) }))
-  const logY = (v) => (Math.log10(Math.max(v, 1e-3)) + 2) / 3.5 // 0.01 .. ~31
-  chart($('loss'), lossSeries, xMax, logY, [[0.01, '0.01'], [0.1, '0.1'], [1, '1'], [10, '10']])
-  const last = s.train[s.train.length - 1]
-  $('lossLegend').innerHTML = LOSS.map((d) => `<span><i style="background:${d.color}"></i>${d.name} <b>${last ? last[d.i].toFixed(3) : '–'}</b></span>`).join('')
-
-  const valSeries = VAL.map((d) => ({ ...d, pts: s.val.map(([st, m]) => [st, m[d.key]]) }))
-  chart($('val'), valSeries, xMax, (v) => v, [[0, '0%'], [0.5, '50%'], [1, '100%']])
-  const lv = s.val[s.val.length - 1]
-  $('valLegend').innerHTML = VAL.map((d) => `<span><i style="background:${d.color}"></i>${d.name} <b>${lv ? (lv[1][d.key] * 100).toFixed(1) + '%' : '–'}</b></span>`).join('')
-
-  if (s.preview_step !== shownPreview && s.preview_step >= 0) {
-    shownPreview = s.preview_step
-    const q = `?s=${s.preview_step}`
-    $('real').innerHTML = s.real.map((r) => `<figure><img src="/img/${r.key}${q}" alt="Model output on real frame ${r.name}"><figcaption>${r.name}</figcaption></figure>`).join('')
-    $('synth').innerHTML = s.synth.map((k) => `<figure><img src="/img/${k}${q}" alt="Model output on a held-out rendered image"></figure>`).join('')
-  }
+    ['Images seen', (s.step * s.batch).toLocaleString()],
+    ['Speed', `${Math.round(s.images_per_s)} images/s`],
+    ['Time per step', `${s.step_ms.toFixed(0)} ms`],
+    ['Running for', dur(elapsed)],
+    ['Time left', s.status === 'training' && left ? dur(left) : '–'],
+    ['GPU memory', s.gpu_mb ? `${Math.round(s.gpu_mb)} MB` : '–'],
+    ['Best so far', s.best ? `${pct(s.best.score)} at step ${s.best.step.toLocaleString()}` : '–'],
+    ['Last checkpoint', s.checkpoint ? `step ${s.checkpoint.step.toLocaleString()}, ${ago(s.checkpoint.t)}` : '–'],
+  ].map(([k, v]) => `<div class="fact">${k}<b>${v}</b></div>`).join('')
 }
 
+/* ---------- breakdown ---------- */
+function bar(v) { return `<div class="bar"><span><i style="width:${(v * 100).toFixed(1)}%"></i></span><b>${pct(v)}</b></div>` }
+function renderToggles() {
+  const chip = (v, label) => `<button class="chip" data-mem="${v}" aria-pressed="${useMemory === v}">${label}</button>`
+  for (const el of document.querySelectorAll('.mem-toggle')) el.innerHTML = chip(true, 'With memory') + chip(false, 'Without memory')
+  for (const el of document.querySelectorAll('.mem-note')) el.textContent = useMemory
+    ? 'With memory: the previous-frame and stable-region maps are simulated from the truth with drift, noise, dropouts and some wrong memories, as in training.'
+    : 'Without memory: each image alone, as for the first frame of a video.'
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-mem]'); if (!b) return
+  useMemory = b.dataset.mem === 'true'
+  renderToggles(); if (S) { renderCharts(S); renderGroups(S) }
+})
+renderToggles()
+function renderGroups(s) {
+  const groups = useMemory ? s.groups_memory : s.groups
+  if (!groups.length) return
+  $('groups').innerHTML = groups.map((g) => `<tr><td>${esc(g.name)}</td><td class="n">${g.images}</td><td>${bar(g.mask_iou)}</td><td>${bar(g.corner_recall)}</td><td>${bar(g.corner_precision)}</td><td>${bar(g.tile_recall)}</td><td>${bar(g.tile_precision)}</td></tr>`).join('')
+  const lv = s.val.at(-1)
+  if (lv) $('groups-note').textContent = `From the evaluation at step ${lv[0].toLocaleString()}. Corners count as found within 6 px of the truth, tile centres within 5 px (in a 256 px image).`
+}
+
+/* ---------- image grids ---------- */
+const imgUrl = (path) => `/img/${path}.png?s=${S.preview_step}`
+function figure(kind, i, caption, label) {
+  return `<figure><button data-kind="${kind}" data-i="${i}" aria-label="Show output maps for ${esc(label)}"><img loading="lazy" src="${imgUrl(`overlay/${kind}/${i}`)}" alt="Model output on ${esc(label)}"></button><figcaption>${caption}</figcaption></figure>`
+}
+function renderFilters(s) {
+  const cats = [...new Set(s.real.map((r) => r.category))]
+  const claimed = s.real.filter((r) => r.found).length
+  const chip = (group, value, label) => `<button class="chip" data-f="${group}" data-v="${esc(value)}" aria-pressed="${filter[group] === value}">${esc(label)}</button>`
+  $('filters').innerHTML = [
+    chip('claim', 'all', `All ${s.real.length}`), chip('claim', 'yes', `Cube claimed ${claimed}`), chip('claim', 'no', `Nothing claimed ${s.real.length - claimed}`),
+    '<span class="sep" aria-hidden="true"></span>',
+    chip('cat', 'all', 'Every category'), ...cats.map((c) => chip('cat', c, CATEGORY[c] || c)),
+  ].join('')
+}
+function renderReal(s) {
+  const rows = s.real.filter((r) => (filter.claim === 'all' || (filter.claim === 'yes') === r.found) && (filter.cat === 'all' || r.category === filter.cat))
+  if (!rows.length) { $('real').innerHTML = '<div class="empty">No frames match these filters.</div>'; return }
+  const byCat = {}
+  for (const r of rows) (byCat[r.category] ||= []).push(r)
+  $('real').innerHTML = Object.entries(byCat).map(([cat, list]) => {
+    const n = list.filter((r) => r.found).length
+    return `<div class="group-title"><h3>${esc(CATEGORY[cat] || cat)}</h3><span>${list.length} frames · cube claimed in ${n}</span></div><div class="grid">${list.map((r) =>
+      figure('real', r.i, `<span class="t" title="${esc(r.clip)}">${esc(r.clip)}</span>${r.t != null ? `at ${clock(r.t)}` : ''}<br><span class="tag ${r.found ? 'yes' : 'no'}">${r.found ? `cube claimed · ${r.corners} corners · ${r.tiles} tiles` : 'nothing claimed'}</span>${r.cold && r.cold.found !== r.found ? `<br>without memory: ${r.cold.found ? 'cube claimed' : 'nothing claimed'}` : ''}`, r.clip)).join('')}</div>`
+  }).join('')
+}
+function renderImages(s) {
+  if (s.preview_step === shownPreview || s.preview_step < 0) return
+  shownPreview = s.preview_step
+  renderFilters(s)
+  renderReal(s)
+  $('hardest').innerHTML = s.hardest.map((h) => figure('hardest', h.i, `area ${pct(h.iou, 0)} · corners ${pct(h.corner_f1, 0)}`, 'a hard held-out render')).join('')
+  $('synth').innerHTML = s.synth.map((h) => figure('synth', h.i, '', 'a held-out render')).join('')
+}
+$('filters').addEventListener('click', (e) => {
+  const b = e.target.closest('.chip'); if (!b) return
+  filter[b.dataset.f] = b.dataset.v
+  renderFilters(S); renderReal(S)
+})
+
+/* ---------- detail dialog ---------- */
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('figure button'); if (!b || !S) return
+  const kind = b.dataset.kind, i = Number(b.dataset.i)
+  const r = kind === 'real' ? S.real.find((x) => x.i === i) : kind === 'hardest' ? S.hardest.find((x) => x.i === i) : null
+  $('d-title').textContent = kind === 'real' ? r.clip : kind === 'hardest' ? 'Hard held-out render' : 'Held-out render'
+  $('d-sub').textContent = kind === 'real'
+    ? [CATEGORY[r.category] || r.category, r.channel, r.t != null ? `at ${clock(r.t)}` : '', `output from step ${S.preview_step.toLocaleString()}`].filter(Boolean).join(' · ')
+    : `Output from step ${S.preview_step.toLocaleString()}`
+  const row = (title, note, cells) => `<div class="d-row"><h3>${title}</h3>${note ? `<p>${note}</p>` : ''}<div class="maps">${cells.map(([path, label]) => `<figure><img src="${imgUrl(path)}" alt="${esc(label)}"><figcaption>${esc(label)}</figcaption></figure>`).join('')}</div></div>`
+  const outputs = (k) => [[`overlay/${k}/${i}`, 'Model output'], [`map/${k}/${i}/mask`, 'Cube area map'], [`map/${k}/${i}/corners`, 'Corner map'], [`map/${k}/${i}/tiles`, 'Tile centre map']]
+  let body = ''
+  if (kind === 'real') {
+    body += `<div class="d-row"><h3>The ${r.frames} frames it ran through</h3><p>10 frames per second, oldest first. The output below is for the last one.</p><div class="strip">${Array.from({ length: r.frames }, (_, k) => `<img src="${imgUrl(`seq/${i}/${k}`)}" alt="Frame ${k + 1} of ${r.frames}">`).join('')}</div></div>`
+    body += row('Memory going into the last frame', 'Where the cube was in the previous frame, and the region it has stayed in. Brighter means more certain.', [[`input/real/${i}`, 'Last frame'], [`memory/${i}/prev`, 'Previous frame'], [`memory/${i}/region`, 'Stable region']])
+    body += row('With memory', '', [[`input/real/${i}`, 'Frame'], ...outputs('real')])
+    body += row('Without memory', 'The same frame seen alone.', [[`input/real/${i}`, 'Frame'], ...outputs('realcold')])
+  } else {
+    body += row('Output', 'Rendered images are single frames, shown without memory.', [[`input/${kind}/${i}`, 'Frame'], ...outputs(kind)])
+  }
+  $('d-body').innerHTML = body
+  const stats = kind === 'real'
+    ? [['With memory', r.found ? 'Cube claimed' : 'Nothing claimed'], ['Without memory', r.cold.found ? 'Cube claimed' : 'Nothing claimed'], ['Area covered', pct(r.area)], ['Confidence in that area', pct(r.confidence, 0)], ['Corners above 40%', r.corners], ['Tile centres above 40%', r.tiles]]
+    : kind === 'hardest' ? [['Cube area overlap', pct(r.iou)], ['Corner score (F1)', pct(r.corner_f1)]] : []
+  $('d-stats').innerHTML = stats.map(([k, v]) => `<div class="fact">${k}<b>${v}</b></div>`).join('')
+  $('detail').showModal()
+})
+$('d-close').addEventListener('click', () => $('detail').close())
+$('detail').addEventListener('click', (e) => { if (e.target === $('detail')) $('detail').close() })
+
+/* ---------- data + log ---------- */
+function renderData(s) {
+  $('data-stats').innerHTML = [
+    ['Rendered training images', s.train_images.toLocaleString()],
+    ['Held out', s.val_images.toLocaleString()],
+    ['Real frames shown', s.real.length || '–'],
+  ].map(([k, v]) => `<div class="fact">${k}<b>${v}</b></div>`).join('')
+  const by = {}
+  for (const c of s.catalogue) {
+    const b = (by[c.category] ||= { clips: 0, minutes: 0, verified: 0, published: 0 })
+    b.clips++; b.minutes += c.minutes || 0
+    if (c.reconstruction === 'verified') b.verified++
+    else if (c.reconstruction === 'published') b.published++
+  }
+  const frames = {}
+  for (const r of s.real) frames[r.category] = (frames[r.category] || 0) + 1
+  const rows = Object.entries(by)
+  const tot = rows.reduce((a, [, b]) => ({ clips: a.clips + b.clips, minutes: a.minutes + b.minutes, verified: a.verified + b.verified, published: a.published + b.published }), { clips: 0, minutes: 0, verified: 0, published: 0 })
+  const rec = (b) => b.verified + b.published ? `${b.verified + b.published}${b.published ? ` (${b.verified} verified)` : ''}` : '–'
+  $('catalogue').innerHTML = rows.map(([c, b]) => `<tr><td>${esc(CATEGORY[c] || c)}</td><td class="n">${b.clips}</td><td class="n">${b.minutes.toFixed(1)}</td><td class="n">${frames[c] || 0}</td><td class="n">${rec(b)}</td></tr>`).join('')
+    + `<tr><td><b>Total</b></td><td class="n"><b>${tot.clips}</b></td><td class="n"><b>${tot.minutes.toFixed(1)}</b></td><td class="n"><b>${s.real.length}</b></td><td class="n"><b>${rec(tot)}</b></td></tr>`
+  const now = Date.now() / 1000
+  $('log').innerHTML = [...s.events].reverse().map((e) => `<div><span>${dur(Math.max(0, now - e.t))}</span><span>step ${e.step.toLocaleString()}</span><span>${esc(e.text)}</span></div>`).join('') || '<div><span></span><span></span><span class="muted">Nothing yet.</span></div>'
+}
+
+/* ---------- polling ---------- */
 async function poll() {
   try {
     const r = await fetch('/state', { cache: 'no-store' })
-    render(await r.json())
+    S = await r.json()
+    renderHeader(S); renderCharts(S); renderGroups(S); renderImages(S); renderData(S)
   } catch {
-    $('status').innerHTML = '<b>Not reachable</b> (training stopped?)'
+    $('status').textContent = 'Not reachable (training stopped?)'
+    $('status').className = 'pill lost'
   }
   setTimeout(poll, 2000)
 }
 poll()
-window.addEventListener('resize', () => { shownPreview = shownPreview })
+window.addEventListener('resize', () => S && renderCharts(S))
 </script>
 </body>
 </html>

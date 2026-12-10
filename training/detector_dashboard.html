@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cube finder training</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --alu-0: #f3f4f5; --alu-1: #e4e6e8; --alu-2: #d3d6d9; --alu-3: #b4b9be;
+    /* darker than the app token so small text on aluminium meets 4.5:1 */
+    --graphite-1: #565b62; --graphite-2: #3c4147; --graphite-3: #1e2125;
+    --ink: #2f3bd1; --ink-soft: #2f3bd11f; --amber: #b97800; --green: #129e4f; --red: #b3261e;
+    --font: 'Archivo Variable', 'Archivo', system-ui, sans-serif;
+    --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 64px; }
+  body { margin: 0; background: var(--alu-1); color: var(--graphite-2); font: 15px/1.45 var(--font); }
+  main { max-width: 1280px; margin: 0 auto; padding: 0 24px 80px; }
+  h1, h2, h3 { color: var(--graphite-3); margin: 0; }
+  h1 { font-size: 1.75rem; font-weight: 650; letter-spacing: -0.01em; }
+  h2 { font-size: 1.25rem; font-weight: 600; }
+  h3 { font-size: 0.9375rem; font-weight: 600; }
+
+  nav { position: sticky; top: 0; z-index: 5; background: var(--alu-1); border-bottom: 1px solid var(--alu-2); margin: 0 -24px; padding: 10px 24px; display: flex; gap: 4px 18px; flex-wrap: wrap; font-size: 0.8125rem; }
+  nav a { color: var(--graphite-2); text-decoration: none; }
+  nav a:hover { color: var(--ink); }
+  nav a:focus-visible, button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 3px; }
+
+  .top { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; padding-top: 24px; }
+  .top .meta { font-size: 0.8125rem; color: var(--graphite-1); }
+  .pill { margin-left: auto; font-size: 0.8125rem; font-weight: 600; color: var(--graphite-3); display: inline-flex; align-items: center; gap: 7px; }
+  .pill::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--alu-3); }
+  .pill.on::before { background: var(--green); }
+  .pill.lost::before { background: var(--amber); }
+  .progress { height: 6px; background: var(--alu-2); border-radius: 3px; margin: 14px 0 12px; overflow: hidden; }
+  .progress > div { height: 100%; background: var(--ink); width: 0; transition: width 0.6s var(--ease-out); }
+  .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px 20px; }
+  .fact { font-size: 0.75rem; color: var(--graphite-1); }
+  .fact b { display: block; font-size: 0.9375rem; font-weight: 600; color: var(--graphite-3); font-variant-numeric: tabular-nums; }
+  .fact b.big { font-size: 1.75rem; font-weight: 650; line-height: 1.15; }
+
+  .stages { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 18px; }
+  .stage { background: var(--alu-0); border-radius: 6px; padding: 10px 12px; font-size: 0.8125rem; border-left: 3px solid var(--alu-3); }
+  .stage.done { border-left-color: var(--green); }
+  .stage.running { border-left-color: var(--ink); }
+  .stage.failed { border-left-color: var(--red); }
+  .stage b { display: block; color: var(--graphite-3); font-weight: 600; }
+  .stage span { color: var(--graphite-1); }
+
+  section { margin-top: 40px; }
+  section > p { margin: 3px 0 14px; font-size: 0.8125rem; color: var(--graphite-1); max-width: 80ch; }
+  .charts { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .panel { background: var(--alu-0); border-radius: 6px; padding: 14px 16px 12px; position: relative; }
+  .panel > p { margin: 2px 0 8px; font-size: 0.75rem; color: var(--graphite-1); }
+  .chart { position: relative; }
+  canvas { width: 100%; height: 190px; display: block; }
+  .tip { position: absolute; top: 4px; pointer-events: none; background: var(--graphite-3); color: var(--alu-0); font-size: 0.75rem; line-height: 1.4; padding: 6px 8px; border-radius: 4px; white-space: nowrap; display: none; z-index: 2; }
+  .legend { display: flex; gap: 6px 14px; flex-wrap: wrap; font-size: 0.75rem; color: var(--graphite-1); margin-top: 6px; }
+  .legend i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+  .legend b { color: var(--graphite-3); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 0.8125rem; background: var(--alu-0); border-radius: 6px; overflow: hidden; }
+  th { text-align: left; font-weight: 600; color: var(--graphite-3); padding: 9px 12px; border-bottom: 1px solid var(--alu-2); font-size: 0.75rem; }
+  td { padding: 8px 12px; border-bottom: 1px solid var(--alu-1); vertical-align: middle; }
+  tr:last-child td { border-bottom: 0; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+  td.n { color: var(--graphite-1); }
+  .bar { display: flex; align-items: center; gap: 8px; min-width: 120px; }
+  .bar span { flex: 1; height: 5px; background: var(--alu-2); border-radius: 3px; overflow: hidden; }
+  .bar span i { display: block; height: 100%; background: var(--ink); border-radius: 3px; }
+  .bar.warn span i { background: var(--amber); }
+  .bar b { font-weight: 500; width: 46px; text-align: right; font-variant-numeric: tabular-nums; color: var(--graphite-3); }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+  .key { display: flex; gap: 18px; flex-wrap: wrap; font-size: 0.75rem; color: var(--graphite-1); margin-bottom: 12px; }
+  .key span::before { content: ''; display: inline-block; width: 14px; height: 9px; margin-right: 6px; vertical-align: -1px; }
+  .key .k-t::before { border: 2px dashed #888; }
+  .key .k-f::before { border: 2px solid var(--ink); }
+  .key .k-s::before { border: 2px solid #f2c919; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+  figure { margin: 0; }
+  figure img { width: 100%; aspect-ratio: 16 / 10; object-fit: contain; display: block; border-radius: 4px; background: var(--graphite-3); }
+  figcaption { font-size: 0.75rem; color: var(--graphite-1); margin-top: 4px; line-height: 1.35; }
+  .tag { display: inline-block; font-size: 0.6875rem; font-weight: 600; padding: 1px 6px; border-radius: 4px; }
+  .tag.yes { background: var(--ink-soft); color: var(--ink); }
+  .tag.no { background: var(--alu-2); color: var(--graphite-2); }
+  .empty { color: var(--graphite-1); font-size: 0.8125rem; padding: 14px 0; }
+  .log { background: var(--alu-0); border-radius: 6px; padding: 6px 0; max-height: 340px; overflow: auto; font-size: 0.8125rem; }
+  .log div { display: grid; grid-template-columns: 70px 80px 1fr; gap: 8px; padding: 5px 14px; }
+  .log div span:nth-child(-n+2) { color: var(--graphite-1); font-variant-numeric: tabular-nums; }
+  @media (max-width: 860px) { .charts, .two { grid-template-columns: 1fr; } .pill { margin-left: 0; } }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .progress > div { transition: none; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="top">
+    <h1>Cube finder training</h1>
+    <span class="meta" id="meta"></span>
+    <span class="pill" id="status">Connecting</span>
+  </div>
+  <nav aria-label="Sections">
+    <a href="#results">Results</a><a href="#curves">Training curves</a><a href="#breakdown">By footage and size</a>
+    <a href="#frames">Frames</a><a href="#labels">Labels</a><a href="#system">System</a><a href="#log">Log</a>
+  </nav>
+  <div class="progress" role="progressbar" aria-label="Training progress" id="bar-wrap"><div id="bar"></div></div>
+  <div class="stages" id="stages"></div>
+
+  <section id="results">
+    <h2>Results on clips it has never seen</h2>
+    <p>Six whole clips are kept out of training. On their frames, "found" means the model's box overlaps the teacher's box by at least half (intersection over union ≥ 0.5). The teacher is right about 82–87% of the time (see Labels), so these numbers are capped by the teacher's own mistakes.</p>
+    <div class="facts" id="headline"></div>
+  </section>
+
+  <section id="curves">
+    <h2>Training curves</h2>
+    <div class="charts" style="margin-top:12px">
+      <div class="panel"><h3>Held-out clips: cube found</h3><p>With the second look (zoomed re-check around the first answer) and without it.</p>
+        <div class="chart"><canvas id="c-hit"></canvas><div class="tip"></div></div><div class="legend" id="l-hit"></div></div>
+      <div class="panel"><h3>False alarms and box fit</h3><p>False alarm: a confident box on a held-out frame where the teacher saw no cube. Box fit: average overlap with the teacher's box.</p>
+        <div class="chart"><canvas id="c-fa"></canvas><div class="tip"></div></div><div class="legend" id="l-fa"></div></div>
+      <div class="panel"><h3>Steadiness over 10 fps sequences</h3><p>No labels needed: how much the box overlaps between consecutive frames, and the share of sequences where it finds a cube, with and without memory.</p>
+        <div class="chart"><canvas id="c-stab"></canvas><div class="tip"></div></div><div class="legend" id="l-stab"></div></div>
+      <div class="panel"><h3>Training loss</h3><p>Lower is better; log scale, smoothed. Centre: where the cube is. Size and offset: the box's extent and exact position.</p>
+        <div class="chart"><canvas id="c-loss"></canvas><div class="tip"></div></div><div class="legend" id="l-loss"></div></div>
+    </div>
+  </section>
+
+  <section id="breakdown">
+    <h2>By footage type and cube size</h2>
+    <p id="bd-note">From the latest evaluation.</p>
+    <div class="two">
+      <table><thead><tr><th>Footage type</th><th class="n">Frames</th><th>Found</th><th>First look only</th><th>False alarms</th></tr></thead><tbody id="by-cat"><tr><td colspan="5" class="empty">After the first evaluation.</td></tr></tbody></table>
+      <table><thead><tr><th>Cube size (teacher's box)</th><th class="n">Frames</th><th>Found</th><th>First look only</th><th>Box fit</th></tr></thead><tbody id="by-size"><tr><td colspan="5" class="empty">After the first evaluation.</td></tr></tbody></table>
+    </div>
+  </section>
+
+  <section id="frames">
+    <h2>Frames from the held-out clips</h2>
+    <div class="key"><span class="k-t">teacher (OWLv2)</span><span class="k-f">first look</span><span class="k-s">final answer (after second look)</span></div>
+    <div class="grid" id="gallery"></div>
+    <h3 style="margin-top:28px">Where it disagrees most with the teacher</h3>
+    <p style="font-size:0.8125rem;color:var(--graphite-1);margin:3px 0 12px">Either the model or the teacher is wrong here; these are the frames worth checking by eye.</p>
+    <div class="grid" id="worst"></div>
+    <h3 style="margin-top:28px">Last frame of each 10 fps sequence, with memory</h3>
+    <p style="font-size:0.8125rem;color:var(--graphite-1);margin:3px 0 12px">Centre crops; the model ran through 8 frames in order before this one.</p>
+    <div class="grid" id="seqs"></div>
+  </section>
+
+  <section id="labels">
+    <h2>Labels</h2>
+    <p>OWLv2, a large open-vocabulary detector, labelled the footage offline. A filter then removed boxes whose contents do not change between frames 2 s apart (graphics, logos, packaging) and marked them as ignore regions.</p>
+    <div class="facts" id="label-facts" style="margin-bottom:14px"></div>
+    <div class="two">
+      <table><thead><tr><th>Manual check (80 random frames)</th><th class="n">Used</th><th class="n">Right</th><th class="n">Wrong</th><th class="n">Unclear</th><th>Precision</th></tr></thead><tbody id="precision"></tbody></table>
+      <table><thead><tr><th>Footage type</th><th class="n">Cube boxes</th><th class="n">No cube</th><th class="n">Set aside</th><th class="n">Held out</th></tr></thead><tbody id="label-cats"></tbody></table>
+    </div>
+  </section>
+
+  <section id="system">
+    <h2>System</h2>
+    <div class="facts" id="sys"></div>
+    <div class="charts" style="margin-top:14px">
+      <div class="panel"><h3>Learning rate and gradient size</h3><p>Each line scaled to its own peak.</p>
+        <div class="chart"><canvas id="c-opt"></canvas><div class="tip"></div></div><div class="legend" id="l-opt"></div></div>
+    </div>
+  </section>
+
+  <section id="log">
+    <h2>Log</h2>
+    <p>Newest first.</p>
+    <div class="log" id="events"></div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id)
+const CATEGORY = { own: 'Your recordings', competition: 'Competition', 'monkey-league-s6': 'Monkey League S6', 'pov-other-angles': 'POV and other angles', 'semi-famous-recon': 'Breakdowns with reconstructions', wr: 'World records' }
+const cat = (c) => CATEGORY[c] || c
+const pct = (v, d = 1) => (v == null ? '–' : (v * 100).toFixed(d) + '%')
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+const dur = (s) => (s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : s >= 60 ? `${Math.round(s / 60)} min` : `${Math.round(s)} s`)
+let S = null, shown = -2
+const charts = {}
+
+function drawChart(id, cfg) {
+  const c = $(id), wrap = c.parentElement, tip = wrap.querySelector('.tip')
+  cfg.hover = charts[id]?.hover ?? null
+  charts[id] = cfg
+  const r = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight
+  if (c.width !== Math.round(w * r) || c.height !== Math.round(h * r)) { c.width = Math.round(w * r); c.height = Math.round(h * r) }
+  const g = c.getContext('2d'); g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, w, h)
+  const L = 40, R = 8, T = 6, B = 18
+  const X = (x) => L + (x / cfg.xMax) * (w - L - R)
+  const Y = (v) => T + (1 - Math.min(1, Math.max(0, cfg.y(v)))) * (h - T - B)
+  g.font = '11px system-ui'; g.fillStyle = '#565b62'; g.strokeStyle = '#d3d6d9'; g.lineWidth = 1
+  for (const [v, label] of cfg.ticks) { const y = Y(v); g.beginPath(); g.moveTo(L, y); g.lineTo(w - R, y); g.stroke(); g.fillText(label, 2, y + 4) }
+  g.fillText('step 0', L, h - 4)
+  const xl = cfg.xMax >= 1000 ? (cfg.xMax / 1000).toFixed(cfg.xMax % 1000 ? 1 : 0) + 'k' : String(cfg.xMax)
+  g.fillText(xl, w - R - g.measureText(xl).width, h - 4)
+  for (const s of cfg.series) {
+    const pts = s.pts.filter((p) => p[1] != null)
+    if (!pts.length) continue
+    g.strokeStyle = s.color; g.lineWidth = s.width || 1.6; g.setLineDash(s.dash || []); g.beginPath()
+    pts.forEach(([x, v], k) => (k ? g.lineTo(X(x), Y(v)) : g.moveTo(X(x), Y(v))))
+    g.stroke(); g.setLineDash([])
+    if (pts.length < 12) { g.fillStyle = s.color; for (const [x, v] of pts) { g.beginPath(); g.arc(X(x), Y(v), 2.2, 0, 7); g.fill() } }
+  }
+  if (cfg.hover != null) { g.strokeStyle = '#1e2125'; g.beginPath(); g.moveTo(X(cfg.hover), T); g.lineTo(X(cfg.hover), h - B); g.stroke() }
+  cfg.geom = { L, R, w }
+  if (!wrap.dataset.bound) {
+    wrap.dataset.bound = '1'
+    c.addEventListener('mousemove', (e) => {
+      const cf = charts[id]; const xs = cf.series.flatMap((s) => s.pts.map((p) => p[0])); if (!xs.length) return
+      const rect = c.getBoundingClientRect()
+      const want = ((e.clientX - rect.left - cf.geom.L) / (cf.geom.w - cf.geom.L - cf.geom.R)) * cf.xMax
+      const x = xs.reduce((a, b) => (Math.abs(b - want) < Math.abs(a - want) ? b : a))
+      tip.innerHTML = `<div><b>step ${x.toLocaleString()}</b></div>` + cf.series.map((s) => {
+        const p = s.pts.reduce((a, b) => (Math.abs(b[0] - x) < Math.abs(a[0] - x) ? b : a), s.pts[0])
+        return p && p[1] != null ? `<div><i style="display:inline-block;width:8px;height:3px;background:${s.color};margin-right:5px;vertical-align:middle"></i>${esc(s.name)} <b>${cf.fmt(s.raw ? s.raw(p) : p[1])}</b></div>` : ''
+      }).join('')
+      tip.style.display = 'block'
+      const left = e.clientX - rect.left
+      tip.style.left = (left > rect.width / 2 ? left - tip.offsetWidth - 12 : left + 12) + 'px'
+      cf.hover = x; drawChart(id, cf)
+    })
+    c.addEventListener('mouseleave', () => { tip.style.display = 'none'; charts[id].hover = null; drawChart(id, charts[id]) })
+  }
+}
+const smooth = (pts, k = 8) => pts.map((p, i) => { const a = pts.slice(Math.max(0, i - k), i + 1); return [p[0], a.reduce((s, q) => s + q[1], 0) / a.length] })
+const legend = (id, items) => { $(id).innerHTML = items.map(([n, c, v, dash]) => `<span><i style="background:${dash ? `repeating-linear-gradient(90deg,${c} 0 3px,transparent 3px 5px)` : c}"></i>${esc(n)} <b>${v}</b></span>`).join('') }
+const bar = (v, warn) => v == null ? '<span class="muted">–</span>' : `<div class="bar${warn ? ' warn' : ''}"><span><i style="width:${(Math.min(1, v) * 100).toFixed(1)}%"></i></span><b>${pct(v)}</b></div>`
+
+function renderTop(s) {
+  $('meta').textContent = `${s.run} · ${s.device || '…'}${s.params ? ` · ${(s.params / 1e6).toFixed(2)}M parameters` : ''} · batch ${s.batch}`
+  $('status').textContent = { starting: 'Starting', training: 'Training', finished: 'Finished' }[s.status] || s.status
+  $('status').className = 'pill ' + (s.status === 'training' ? 'on' : '')
+  const p = s.total ? s.step / s.total : 0
+  $('bar').style.width = (p * 100).toFixed(2) + '%'; $('bar-wrap').setAttribute('aria-valuenow', String(Math.round(p * 100)))
+  const st = s.pipeline?.stages || []
+  $('stages').innerHTML = st.map((x) => `<div class="stage ${x.state}"><b>${esc(x.name)}</b><span>${esc(x.detail || x.state)}</span></div>`).join('')
+  const o = s.latest?.overall
+  const left = s.images_per_s ? ((s.total - s.step) * s.batch) / s.images_per_s : 0
+  $('headline').innerHTML = [
+    ['Cube found (held-out clips)', o ? pct(o.final_hit) : '–', true],
+    ['First look only', o ? pct(o.first_hit) : '–', true],
+    ['False alarms', o ? pct(o.false_alarm) : '–', true],
+    ['Box fit (average overlap)', o ? pct(o.final_iou) : '–', true],
+    ['Rendered cubes found', s.latest ? pct(s.latest.synth_hit) : '–'],
+    ['Held-out frames', o ? `${o.with_cube} with a cube, ${o.without_cube} without` : '–'],
+    ['Best so far', s.best ? `${pct(s.best.hit)} at step ${s.best.step.toLocaleString()}` : '–'],
+    ['Step', `${s.step.toLocaleString()} of ${s.total.toLocaleString()}${s.status === 'training' && left ? ` · ${dur(left)} left` : ''}`],
+  ].map(([k, v, big]) => `<div class="fact">${k}<b${big ? ' class="big"' : ''}>${v}</b></div>`).join('')
+}
+
+function renderCharts(s) {
+  const xMax = Math.max(1, s.total), E = s.evals
+  drawChart('c-hit', { xMax, y: (v) => v, fmt: (v) => pct(v), ticks: [[0, '0%'], [0.5, '50%'], [1, '100%']], series: [
+    { name: 'found, with second look', color: '#2f3bd1', width: 2.2, pts: E.map((e) => [e.step, e.overall.final_hit]) },
+    { name: 'found, first look only', color: '#2f3bd1', dash: [4, 3], pts: E.map((e) => [e.step, e.overall.first_hit]) },
+    { name: 'rendered cubes found', color: '#129e4f', pts: E.map((e) => [e.step, e.synth_hit]) }] })
+  const le = E.at(-1)
+  legend('l-hit', [['with second look', '#2f3bd1', le ? pct(le.overall.final_hit) : '–'], ['first look only', '#2f3bd1', le ? pct(le.overall.first_hit) : '–', true], ['rendered cubes', '#129e4f', le ? pct(le.synth_hit) : '–']])
+  drawChart('c-fa', { xMax, y: (v) => v, fmt: (v) => pct(v), ticks: [[0, '0%'], [0.5, '50%'], [1, '100%']], series: [
+    { name: 'false alarms', color: '#b97800', pts: E.map((e) => [e.step, e.overall.false_alarm]) },
+    { name: 'box fit', color: '#1e2125', pts: E.map((e) => [e.step, e.overall.final_iou]) }] })
+  legend('l-fa', [['false alarms', '#b97800', le ? pct(le.overall.false_alarm) : '–'], ['box fit', '#1e2125', le ? pct(le.overall.final_iou) : '–']])
+  const sv = (e, m, k) => e.stability?.[m]?.[k]
+  drawChart('c-stab', { xMax, y: (v) => v, fmt: (v) => pct(v), ticks: [[0, '0%'], [0.5, '50%'], [1, '100%']], series: [
+    { name: 'overlap between frames, with memory', color: '#2f3bd1', pts: E.map((e) => [e.step, sv(e, 'memory', 'stability')]) },
+    { name: 'overlap between frames, without', color: '#2f3bd1', dash: [4, 3], pts: E.map((e) => [e.step, sv(e, 'single', 'stability')]) },
+    { name: 'sequences with a cube, with memory', color: '#129e4f', pts: E.map((e) => [e.step, sv(e, 'memory', 'claimed')]) },
+    { name: 'sequences with a cube, without', color: '#129e4f', dash: [4, 3], pts: E.map((e) => [e.step, sv(e, 'single', 'claimed')]) }] })
+  legend('l-stab', [['overlap, memory', '#2f3bd1', le ? pct(sv(le, 'memory', 'stability')) : '–'], ['overlap, none', '#2f3bd1', le ? pct(sv(le, 'single', 'stability')) : '–', true], ['with a cube, memory', '#129e4f', le ? pct(sv(le, 'memory', 'claimed')) : '–'], ['with a cube, none', '#129e4f', le ? pct(sv(le, 'single', 'claimed')) : '–', true]])
+  const LOSS = [[1, 'total', '#1e2125'], [2, 'centre', '#2f3bd1'], [3, 'size', '#b97800'], [4, 'offset', '#129e4f']]
+  drawChart('c-loss', { xMax, y: (v) => (Math.log10(Math.max(v, 1e-3)) + 2) / 3.5, fmt: (v) => v.toFixed(3), ticks: [[0.01, '0.01'], [0.1, '0.1'], [1, '1'], [10, '10']], series: LOSS.map(([i, n, c]) => ({ name: n, color: c, pts: smooth(s.train.map((r) => [r[0], r[i]])) })) })
+  const lt = s.train.at(-1)
+  legend('l-loss', LOSS.map(([i, n, c]) => [n, c, lt ? lt[i].toFixed(3) : '–']))
+  const lrMax = Math.max(1e-9, ...s.train.map((r) => r[5])), gMax = Math.max(1e-9, ...s.train.map((r) => r[6]))
+  drawChart('c-opt', { xMax, y: (v) => v, fmt: (v) => v, ticks: [[0, '0'], [0.5, '½ peak'], [1, 'peak']], series: [
+    { name: 'learning rate', color: '#2f3bd1', pts: s.train.map((r) => [r[0], r[5] / lrMax]), raw: (p) => (p[1] * lrMax).toExponential(2) },
+    { name: 'gradient size', color: '#b97800', pts: smooth(s.train.map((r) => [r[0], r[6] / gMax])), raw: (p) => (p[1] * gMax).toFixed(2) }] })
+  legend('l-opt', [['learning rate', '#2f3bd1', s.lr ? s.lr.toExponential(2) : '–'], ['gradient size', '#b97800', s.grad_norm ? s.grad_norm.toFixed(2) : '–']])
+}
+
+function renderTables(s) {
+  const l = s.latest; if (!l) return
+  $('bd-note').textContent = `From the evaluation at step ${s.preview_step.toLocaleString()}.`
+  $('by-cat').innerHTML = l.by_category.map((r) => `<tr><td>${esc(cat(r.name))}</td><td class="n">${r.frames}</td><td>${bar(r.with_cube ? r.final_hit : null)}</td><td>${bar(r.with_cube ? r.first_hit : null)}</td><td>${bar(r.false_alarm, true)}</td></tr>`).join('')
+  $('by-size').innerHTML = l.by_size.map((r) => `<tr><td>${esc(r.name)}</td><td class="n">${r.with_cube}</td><td>${bar(r.final_hit)}</td><td>${bar(r.first_hit)}</td><td>${bar(r.final_iou)}</td></tr>`).join('')
+}
+
+function renderFrames(s) {
+  if (s.preview_step === shown || s.preview_step < 0) return
+  shown = s.preview_step
+  const q = `?s=${s.preview_step}`
+  const fig = (key, alt, cap) => `<figure><img loading="lazy" src="/img/${key}${q}" alt="${esc(alt)}"><figcaption>${cap}</figcaption></figure>`
+  $('gallery').innerHTML = s.gallery.map((g) => fig(`g${g.i}`, `Held-out frame from ${cat(g.category)}`, `${esc(cat(g.category))}<br>${g.kind === 'empty' ? 'teacher: no cube' : `overlap with teacher <b>${pct(g.iou, 0)}</b>`} · confidence ${pct(g.score, 0)}`)).join('')
+  $('worst').innerHTML = s.worst.map((g) => fig(`w${g.i}`, `Disagreement in ${cat(g.category)}`, `${esc(cat(g.category))} · overlap ${pct(g.iou, 0)} · confidence ${pct(g.score, 0)}`)).join('')
+  $('seqs').innerHTML = s.sequences.map((g) => fig(`s${g.i}`, `Sequence from ${g.clip}`, `${esc(g.clip)}<br><span class="tag ${g.claimed ? 'yes' : 'no'}">${g.claimed ? `cube found · ${pct(g.score, 0)}` : 'nothing found'}</span> ${g.held_out ? '· held-out clip' : ''}`)).join('')
+}
+
+function renderLabels(s) {
+  const d = s.data; if (!d || !d.kinds) return
+  $('label-facts').innerHTML = [
+    ['Frames labelled by the teacher', d.teacher_frames.toLocaleString()],
+    ['With a cube box', d.kinds.target.toLocaleString()], ['With no cube', d.kinds.empty.toLocaleString()], ['Set aside (unsure)', d.kinds.unsure.toLocaleString()],
+    ['Used for training', d.train_frames.toLocaleString()], ['Held-out clip frames', d.held_frames.toLocaleString()], ['Rendered images', d.renders.toLocaleString()],
+  ].map(([k, v]) => `<div class="fact">${k}<b>${v}</b></div>`).join('')
+  const pc = d.precision_check
+  $('precision').innerHTML = pc ? pc.checks.map((c) => `<tr><td>${esc(c.name)}</td><td class="n">${c.used}</td><td class="n">${c.correct}</td><td class="n">${c.wrong}</td><td class="n">${c.unclear}</td><td>${bar(c.correct / c.used)}</td></tr>`).join('') + `<tr><td colspan="6" class="muted" style="color:var(--graphite-1)">${esc(pc.method)} Remaining errors: ${esc(pc.remaining_errors)}</td></tr>` : '<tr><td colspan="6" class="empty">No manual check recorded.</td></tr>'
+  $('label-cats').innerHTML = Object.entries(d.by_category).map(([c, v]) => `<tr><td>${esc(cat(c))}</td><td class="n">${v.target || 0}</td><td class="n">${v.empty || 0}</td><td class="n">${v.unsure || 0}</td><td class="n">${v['held-out clips'] || 0}</td></tr>`).join('')
+}
+
+function renderSystem(s) {
+  $('sys').innerHTML = [
+    ['Speed', `${Math.round(s.images_per_s)} images/s`], ['Time per step', `${s.step_ms.toFixed(0)} ms`], ['Waiting for data', `${s.data_wait_ms.toFixed(0)} ms per step`],
+    ['GPU memory', s.gpu_mb ? `${Math.round(s.gpu_mb)} MB` : '–'], ['Running for', dur(Date.now() / 1000 - s.started)],
+    ['Last checkpoint', s.checkpoint ? `step ${s.checkpoint.step.toLocaleString()}, ${dur(Date.now() / 1000 - s.checkpoint.t)} ago` : '–'],
+  ].map(([k, v]) => `<div class="fact">${k}<b>${v}</b></div>`).join('')
+  const now = Date.now() / 1000
+  $('events').innerHTML = [...s.events].reverse().map((e) => `<div><span>${dur(Math.max(0, now - e.t))}</span><span>step ${e.step.toLocaleString()}</span><span>${esc(e.text)}</span></div>`).join('')
+}
+
+async function poll() {
+  try {
+    S = await (await fetch('/state', { cache: 'no-store' })).json()
+    renderTop(S); renderCharts(S); renderTables(S); renderFrames(S); renderLabels(S); renderSystem(S)
+  } catch {
+    $('status').textContent = 'Not reachable (training stopped?)'; $('status').className = 'pill lost'
+  }
+  setTimeout(poll, 2000)
+}
+poll()
+window.addEventListener('resize', () => S && renderCharts(S))
+</script>
+</body>
+</html>

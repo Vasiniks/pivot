@@ -43,8 +43,8 @@ for (let s = Number(first); s < Number(first) + Number(count); s++) {
   const labels: unknown[] = []
   for (let i = 0; i < PER; i++) {
     const focal = SIZE * (0.8 + rand() * 0.9)
-    // cube edge length on screen: 12%..45% of the image
-    const frac = 0.12 + rand() * 0.33
+    // cube edge length on screen: 30% tiny (5-15%, like wide competition shots), else 12-45%
+    const frac = rand() < 0.3 ? 0.05 + rand() * 0.1 : 0.12 + rand() * 0.33
     const dist = (focal * 3.2) / (frac * SIZE)
     // centre anywhere, sometimes partly out of frame
     const spread = rand() < 0.85 ? 0.6 : 1.1
