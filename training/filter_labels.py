@@ -146,7 +146,8 @@ def main():
                     moving = [best] + [c for c in moving if c is not best]
                 target = moving[0]
                 ignore = [b for _, b in moving[1:]] + [b for _, b in static] + [b for _, b in weak] + graphics
-                out[k] = {"kind": "target", "box": target[1], "score": target[0], "ignore": ignore}
+                # other moving, non-graphic cubes (a second solver, a cube being picked up): real cubes, just not the chosen one
+                out[k] = {"kind": "target", "box": target[1], "score": target[0], "ignore": ignore, "others": [b for _, b in moving[1:]]}
                 stats["target"] += 1
             else:
                 out[k] = {"kind": "unsure", "ignore": [b for _, b in static] + [b for _, b in weak] + graphics}

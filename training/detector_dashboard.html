@@ -109,14 +109,14 @@
 
   <section id="results">
     <h2>Results on clips it has never seen</h2>
-    <p>Six whole clips are kept out of training. On their frames, "found" means the model's box overlaps the teacher's box by at least half (intersection over union ≥ 0.5). The teacher is right about 82–87% of the time (see Labels), so these numbers are capped by the teacher's own mistakes.</p>
+    <p>Six whole clips are kept out of training. Two questions are scored: is a real cube found at all, and is it the cube being solved (split screens show two). On their frames, "found" means the model's box overlaps the teacher's box by at least half (intersection over union ≥ 0.5). The teacher is right about 82–87% of the time (see Labels), so these numbers are capped by the teacher's own mistakes.</p>
     <div class="facts" id="headline"></div>
   </section>
 
   <section id="curves">
     <h2>Training curves</h2>
     <div class="charts" style="margin-top:12px">
-      <div class="panel"><h3>Held-out clips: cube found</h3><p>With the second look (zoomed re-check around the first answer), the first look alone, and the first look without motion (no earlier frame), which shows what motion adds.</p>
+      <div class="panel"><h3>Held-out clips: cube found</h3><p>A real cube: the box is on any moving cube the teacher saw (in split screens both solvers' cubes count). The solved cube: on the one cube the labels chose. With the second look (zoomed re-check around the first answer), the first look alone, and the first look without motion (no earlier frame), which shows what motion adds.</p>
         <div class="chart"><canvas id="c-hit"></canvas><div class="tip"></div></div><div class="legend" id="l-hit"></div></div>
       <div class="panel"><h3>False alarms and box fit</h3><p>False alarm: a confident box on a held-out frame where the teacher saw no cube. Box fit: average overlap with the teacher's box.</p>
         <div class="chart"><canvas id="c-fa"></canvas><div class="tip"></div></div><div class="legend" id="l-fa"></div></div>
@@ -242,7 +242,8 @@ function renderTop(s) {
   const o = s.latest?.overall
   const left = s.images_per_s ? ((s.total - s.step) * s.batch) / s.images_per_s : 0
   $('headline').innerHTML = [
-    ['Cube found (held-out clips)', o ? pct(o.final_hit) : '–', true],
+    ['A real cube found (held-out clips)', o && o.any_hit != null ? pct(o.any_hit) : '–', true],
+    ['The cube being solved found', o ? pct(o.final_hit) : '–', true],
     ['First look only', o ? pct(o.first_hit) : '–', true],
     ['First look without motion', o && o.still_hit != null ? pct(o.still_hit) : '–', true],
     ['False alarms', o ? pct(o.false_alarm) : '–', true],
@@ -257,12 +258,13 @@ function renderTop(s) {
 function renderCharts(s) {
   const xMax = Math.max(1, s.total), E = s.evals
   drawChart('c-hit', { xMax, y: (v) => v, fmt: (v) => pct(v), ticks: [[0, '0%'], [0.5, '50%'], [1, '100%']], series: [
+    { name: 'a real cube found', color: '#129e4f', width: 2.2, pts: E.map((e) => [e.step, e.overall.any_hit]) },
     { name: 'found, with second look', color: '#2f3bd1', width: 2.2, pts: E.map((e) => [e.step, e.overall.final_hit]) },
     { name: 'found, first look only', color: '#2f3bd1', dash: [4, 3], pts: E.map((e) => [e.step, e.overall.first_hit]) },
     { name: 'first look, without motion', color: '#b97800', dash: [2, 3], pts: E.map((e) => [e.step, e.overall.still_hit]) },
-    { name: 'rendered cubes found', color: '#129e4f', pts: E.map((e) => [e.step, e.synth_hit]) }] })
+    { name: 'rendered cubes found', color: '#1e2125', pts: E.map((e) => [e.step, e.synth_hit]) }] })
   const le = E.at(-1)
-  legend('l-hit', [['with second look', '#2f3bd1', le ? pct(le.overall.final_hit) : '–'], ['first look only', '#2f3bd1', le ? pct(le.overall.first_hit) : '–', true], ['without motion', '#b97800', le && le.overall.still_hit != null ? pct(le.overall.still_hit) : '–', true], ['rendered cubes', '#129e4f', le ? pct(le.synth_hit) : '–']])
+  legend('l-hit', [['a real cube', '#129e4f', le && le.overall.any_hit != null ? pct(le.overall.any_hit) : '–'], ['the solved cube', '#2f3bd1', le ? pct(le.overall.final_hit) : '–'], ['first look only', '#2f3bd1', le ? pct(le.overall.first_hit) : '–', true], ['without motion', '#b97800', le && le.overall.still_hit != null ? pct(le.overall.still_hit) : '–', true], ['rendered cubes', '#1e2125', le ? pct(le.synth_hit) : '–']])
   drawChart('c-fa', { xMax, y: (v) => v, fmt: (v) => pct(v), ticks: [[0, '0%'], [0.5, '50%'], [1, '100%']], series: [
     { name: 'false alarms', color: '#b97800', pts: E.map((e) => [e.step, e.overall.false_alarm]) },
     { name: 'box fit', color: '#1e2125', pts: E.map((e) => [e.step, e.overall.final_iou]) }] })

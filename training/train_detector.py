@@ -381,6 +381,8 @@ def evaluate(model, samples: Samples, dev, previews):
                 row[stage] = b
                 if t["kind"] == "target":
                     row[f"{stage}_iou"] = iou(b[1], t["box"]) if b and b[0] >= 0.3 else 0.0
+                    # any real cube: the chosen one or another moving cube the teacher saw
+                    row[f"{stage}_any"] = bool(b and b[0] >= 0.3 and max([iou(b[1], q) for q in [t["box"]] + t.get("others", [])]) >= 0.5)
             if t["kind"] == "target":
                 tb = t["box"]
                 row["bucket"] = size_bucket((tb[2] - tb[0]) * (tb[3] - tb[1]) / (t["w"] * t["h"]))
@@ -393,6 +395,7 @@ def evaluate(model, samples: Samples, dev, previews):
         for stage in ("first", "final", "still"):
             out[f"{stage}_hit"] = sum(r[f"{stage}_iou"] >= 0.5 for r in tg) / max(1, len(tg))
             out[f"{stage}_iou"] = sum(r[f"{stage}_iou"] for r in tg) / max(1, len(tg))
+        out["any_hit"] = sum(r["final_any"] for r in tg) / max(1, len(tg))
         out["false_alarm"] = sum(1 for r in em if r["final"] and r["final"][0] >= 0.5) / max(1, len(em)) if em else None
         out["with_motion"] = sum(r["has_prev"] for r in rs) / max(1, len(rs))
         return out
@@ -664,8 +667,8 @@ def main():
             (run_dir / "evals.json").write_text(json.dumps(evals))
             live.update(evals=[{k: v for k, v in e.items() if k != "by_category" and k != "by_size"} for e in evals], latest=res, best=best, checkpoint=ck, gallery=gallery, worst=worst_out, sequences=seqs, preview_step=step)
             st = res["stability"].get("memory", {})
-            live.event(f"Held-out: found {o['final_hit'] * 100:.0f}% (first look {o['first_hit'] * 100:.0f}%, without motion {o['still_hit'] * 100:.0f}%), false alarms {((o['false_alarm'] or 0) * 100):.0f}%, frame-to-frame overlap {st.get('stability', 0) * 100:.0f}% with memory")
-            print(f"step {step}: loss {loss.item():.3f} held-out hit {o['final_hit']:.3f} (first {o['first_hit']:.3f}, no motion {o['still_hit']:.3f}) iou {o['final_iou']:.3f} false alarm {o['false_alarm']} renders {res['synth_hit']}", flush=True)
+            live.event(f"Held-out: a real cube found {o['any_hit'] * 100:.0f}%, the solved cube {o['final_hit'] * 100:.0f}% (first look {o['first_hit'] * 100:.0f}%, without motion {o['still_hit'] * 100:.0f}%), false alarms {((o['false_alarm'] or 0) * 100):.0f}%, frame-to-frame overlap {st.get('stability', 0) * 100:.0f}% with memory")
+            print(f"step {step}: loss {loss.item():.3f} held-out any cube {o['any_hit']:.3f} hit {o['final_hit']:.3f} (first {o['first_hit']:.3f}, no motion {o['still_hit']:.3f}) iou {o['final_iou']:.3f} false alarm {o['false_alarm']} renders {res['synth_hit']}", flush=True)
     live.update(status="finished", step=args.steps)
     live.event("Training finished")
     (run_dir / "DONE").write_text("ok")
