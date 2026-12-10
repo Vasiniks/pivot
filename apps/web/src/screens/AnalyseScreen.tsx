@@ -22,6 +22,12 @@ const STICKER_VAR = ['--st-white', '--st-red', '--st-green', '--st-yellow', '--s
 const MAX_ANALYSIS_WIDTH = 1280
 const FLAG_BELOW = 0.6
 
+function finderLabel(f: FrameReply['finder'] | undefined): string {
+  if (!f || f.state === 'loading') return 'Loading'
+  if (f.state === 'unavailable') return 'Not installed'
+  return `${f.backend === 'webgpu' ? 'GPU' : 'CPU'}, ${f.ms.toFixed(0)} ms`
+}
+
 interface Progress {
   frames: number
   tracked: number
@@ -82,6 +88,18 @@ export function AnalyseScreen() {
       ctx.lineWidth = dpr
       ctx.strokeRect(X(r.roi.x), Y(r.roi.y), r.roi.width * s, r.roi.height * s)
       ctx.setLineDash([])
+    }
+    if (r.box) {
+      // the learned finder's box: corner brackets, so it reads as "where", not as a fitted outline
+      const x0 = X(r.box.x), y0 = Y(r.box.y), x1 = X(r.box.x + r.box.width), y1 = Y(r.box.y + r.box.height)
+      const L = Math.min(x1 - x0, y1 - y0) * 0.22
+      ctx.lineWidth = 2 * dpr
+      ctx.strokeStyle = css.getPropertyValue('--graphite-3')
+      ctx.beginPath()
+      for (const [cx, cy, dx, dy] of [[x0, y0, 1, 1], [x1, y0, -1, 1], [x1, y1, -1, -1], [x0, y1, 1, -1]] as const) {
+        ctx.moveTo(cx + dx * L, cy); ctx.lineTo(cx, cy); ctx.lineTo(cx, cy + dy * L)
+      }
+      ctx.stroke()
     }
     for (const f of r.faces) {
       ctx.beginPath()
@@ -344,6 +362,7 @@ export function AnalyseScreen() {
             <div><dt>Cube found</dt><dd>{progress.frames ? `${((100 * progress.tracked) / progress.frames).toFixed(0)}%` : '–'}</dd></div>
             <div><dt>Per frame</dt><dd>{progress.frames ? `${(progress.ms / progress.frames).toFixed(0)} ms` : '–'}</dd></div>
             <div><dt>Skipped</dt><dd>{progress.skipped}</dd></div>
+            <div><dt>Cube finder</dt><dd>{finderLabel(lastReply.current?.finder)}</dd></div>
           </dl>
         )}
 

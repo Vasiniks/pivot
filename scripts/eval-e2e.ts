@@ -19,7 +19,8 @@ import { spawn } from 'node:child_process'
 import { readFileSync, writeFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { SOLVED, applyMove, isSolved, parseAlg, relativeToCenters, formatMove, type CubeState, type Move } from '@pivot/cube-engine'
-import { CubeTracker, decodeVideo, type FrameAnalysis, type RGBAImage } from '@pivot/vision'
+import { CubeFinderRunner, CubeTracker, FINDER_SIZE, decodeVideo, type FrameAnalysis, type RGBAImage } from '@pivot/vision'
+import * as ort from 'onnxruntime-node'
 
 interface Case { id: string; video: string; recon: number; from: number; to: number; note: string }
 
@@ -39,6 +40,16 @@ const flag = (n: string) => { const i = args.indexOf(n); return i < 0 ? undefine
 const only = flag('--case')
 const maxWidth = Number(flag('--width') ?? 960)
 const jsonOut = flag('--json')
+// --finder model.onnx: give the tracker the learned cube box (finder.ts), every 200 ms
+const finderPath = flag('--finder')
+const session = finderPath ? await ort.InferenceSession.create(finderPath) : null
+let finderMs = 0, finderRuns = 0
+const runFinder = async (input: Float32Array) => {
+  const t0 = performance.now()
+  const out = await session!.run({ images: new ort.Tensor('float32', input, [1, 3, FINDER_SIZE, FINDER_SIZE]) })
+  finderMs += performance.now() - t0; finderRuns++
+  return { scores: out.scores!.data as Float32Array, boxes: out.boxes!.data as Float32Array }
+}
 
 const root = new URL('..', import.meta.url).pathname
 const recons = JSON.parse(readFileSync(join(root, 'assets/labels/reconstructions.json'), 'utf8')).labels as { scramble: string; solution: string; solver: string; time: string }[]
@@ -98,6 +109,7 @@ async function analyse(video: string, from: number, to: number) {
   const W = Math.round((Number(w0) * scale) / 2) * 2, H = Math.round((Number(h0) * scale) / 2) * 2
   const dec = spawn('ffmpeg', ['-v', 'error', '-ss', String(from), '-to', String(to), '-i', video, '-vf', `scale=${W}:${H}`, '-f', 'rawvideo', '-pix_fmt', 'rgba', '-'])
   const tracker = new CubeTracker()
+  const finder = session ? new CubeFinderRunner(runFinder) : null
   const analyses: FrameAnalysis[] = []
   const frameBytes = W * H * 4
   let buf = Buffer.alloc(0), frame = 0, ms = 0
@@ -106,8 +118,11 @@ async function analyse(video: string, from: number, to: number) {
     while (buf.length >= frameBytes) {
       const img: RGBAImage = { width: W, height: H, data: new Uint8ClampedArray(buf.subarray(0, frameBytes)) }
       buf = buf.subarray(frameBytes)
+      const t = (frame * 1000) / fps
+      const prev = analyses.at(-1)
+      const box = finder ? await finder.box(img, t, !prev || prev.obs.facelets.length === 0, prev?.roi ?? null) : null
       const t0 = performance.now()
-      analyses.push(tracker.process(img, (frame * 1000) / fps))
+      analyses.push(tracker.process(img, t, { box }))
       ms += performance.now() - t0
       frame++
     }
@@ -152,6 +167,7 @@ for (const c of CASES) {
 }
 if (results.length) {
   const mean = (k: 'statesReached' | 'trackedShare') => results.reduce((s, r) => s + r[k], 0) / results.length
+  if (finderRuns) console.log(`finder: ${finderRuns} runs, ${(finderMs / finderRuns).toFixed(0)} ms each (onnxruntime-node, CPU)`)
   console.log(`\nmean: cube tracked ${(100 * mean('trackedShare')).toFixed(0)}%, states reached ${(100 * mean('statesReached')).toFixed(0)}%, solved ${results.filter((r) => r.solved).length}/${results.length}`)
 }
 if (jsonOut) writeFileSync(jsonOut, JSON.stringify(results, null, 1))

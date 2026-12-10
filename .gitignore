@@ -14,3 +14,4 @@ assets/**
 training/data/
 training/runs/
 __pycache__/
+apps/web/public/models/*.onnx

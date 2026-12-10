@@ -258,8 +258,20 @@ export class CubeTracker {
     return s[Math.floor(s.length / 2)]!
   }
 
-  process(img: RGBAImage, t: number): FrameAnalysis {
-    const roi = this.roiFor(img, t)
+  /**
+   * `hint.box`: where a learned cube finder (finder.ts) sees the cube in this
+   * frame. With no pose to follow, sticker search is limited to that box and
+   * pose acquisition is seeded from it, instead of scanning the whole frame.
+   */
+  process(img: RGBAImage, t: number, hint: { box: Rect | null } = { box: null }): FrameAnalysis {
+    const box = hint.box
+    let roi = this.roiFor(img, t)
+    if (!roi && box) {
+      const m = 0.25 * Math.max(box.width, box.height)
+      const x = Math.max(0, box.x - m), y = Math.max(0, box.y - m)
+      roi = { x, y, width: Math.min(img.width, box.x + box.width + m) - x, height: Math.min(img.height, box.y + box.height + m) - y }
+      if (roi.width <= 8 || roi.height <= 8) roi = null
+    }
     let blobs = findBlobsIn(img, roi, this.opts.segment)
     let lattices = findLattices(blobs)
     if (roi && !lattices.length) {
@@ -390,10 +402,15 @@ export class CubeTracker {
         run(last.pose, last.frame === this.frameNo - 1 && p2 && p2.frame === last.frame - 1 ? p2.pose : null, 'carry')
       }
       if (body && centreNow) run({ B: body, c: centreNow }, null, 'grid')
-      if (!best && (this.opts.acquire === true || (this.opts.acquire !== false && !this.refView))) {
+      if (!best && (this.opts.acquire === true || (this.opts.acquire !== false && (!this.refView || box)))) {
         // lost (or never found): search for the cube without a face grid
         const isCubeRGB = (r: number, g: number, b: number) => this.colour.plausible(colourFeature(r, g, b))
         const cands = cubeCandidates(blobs, (b) => isCubeRGB(b.r, b.g, b.bl))
+        if (box) {
+          // the finder's box: a 3x3 seen at an angle spans roughly 3.3-4.8 cubies across
+          const side = Math.min(box.width, box.height)
+          for (const k of [3.3, 4, 4.8]) cands.unshift({ x: box.x + box.width / 2, y: box.y + box.height / 2, pitchPx: side / k })
+        }
         if (cands.length) {
           ORIENTATION_SET ??= orientationSamples(CUBE_SYMMETRIES, 14)
           const r = acquirePose(img, cam, cands, ORIENTATION_SET, isCubeRGB)

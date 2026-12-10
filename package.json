@@ -16,6 +16,7 @@
     "eval:vision": "node scripts/eval-vision.ts"
   },
   "devDependencies": {
+    "onnxruntime-node": "^1.31.1",
     "typescript": "~7.0.2",
     "vitest": "^5.1.2"
   }

@@ -11,18 +11,19 @@
   },
   "dependencies": {
     "@fontsource-variable/archivo": "^5.3.1",
+    "@pivot/analytics": "*",
+    "@pivot/cube-engine": "*",
+    "@pivot/recognition": "*",
+    "@pivot/solve-model": "*",
+    "@pivot/solver": "*",
+    "@pivot/vision": "*",
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",
     "idb": "^8.0.4",
+    "onnxruntime-web": "^1.31.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "three": "^0.187.0",
-    "@pivot/solver": "*",
-    "@pivot/cube-engine": "*",
-    "@pivot/solve-model": "*",
-    "@pivot/analytics": "*",
-    "@pivot/vision": "*",
-    "@pivot/recognition": "*"
+    "three": "^0.187.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
