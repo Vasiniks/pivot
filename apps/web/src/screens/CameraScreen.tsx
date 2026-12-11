@@ -6,6 +6,7 @@ import { watchFrames, type FrameStats } from '../vision/frameStats.ts'
 import { classify, meanLuma, nominalReferences, rgbToLab, sampleGrid, type References } from '../vision/color.ts'
 import { recordingBlob, saveSensorLog, saveSession, type SensorLog } from '../storage/db.ts'
 import { useSmartCube } from '../smartcube/useSmartCube.ts'
+import { CubeView } from '../ui/CubeView.tsx'
 import { isTypingTarget } from '../lib/keymap.ts'
 import { formatTime } from '../lib/format.ts'
 import { navigate } from '../lib/router.ts'
@@ -148,6 +149,7 @@ export function CameraScreen() {
       recorder.current = r
       const vs = stream.getVideoTracks()[0]?.getSettings()
       cubeState.current = start ? fromFaceletString(start) : null
+      smart.clearMoves()
       log.current = cube ? { sessionId: s.id, device: cube.name, t0: r.t0, moves: [], states: start ? [{ hostT: r.t0, facelets: start }] : [] } : null
       updateSession({
         ...s,
@@ -161,7 +163,7 @@ export function CameraScreen() {
       setError((e as Error).message)
       setPhase('error')
     }
-  }, [stream, scramble, smart.link, smart.facelets, updateSession])
+  }, [stream, scramble, smart, updateSession])
 
   const finishAttempt = useCallback(async (dnf: boolean, at?: number) => {
     const r = recorder.current
@@ -362,7 +364,7 @@ export function CameraScreen() {
 }
 
 function SmartCubePanel({ smart, recording, matches }: { smart: ReturnType<typeof useSmartCube>; recording: boolean; matches: boolean | null }) {
-  const { link, facelets, battery, received } = smart
+  const { link, facelets, battery, received, live, moves } = smart
   const [address, setAddress] = useState('')
   const [badAddress, setBadAddress] = useState(false)
   // a cube that connects but sends nothing readable is usually decrypting with a wrong address
@@ -414,10 +416,26 @@ function SmartCubePanel({ smart, recording, matches }: { smart: ReturnType<typeo
             <div><dt>Messages</dt><dd>{received}</dd></div>
             <div><dt>State</dt><dd>{!facelets ? 'waiting for the cube' : matches ? 'matches the scramble' : isSolved(fromFaceletString(facelets)) ? 'solved' : 'scrambled'}</dd></div>
           </dl>
+          <div className="camera-cube-view">
+            {live
+              ? <CubeView state={live.state} animate={live.move} animMs={90} label="The smart cube's current state" />
+              : <p className="camera-note">Waiting for the cube’s state.</p>}
+          </div>
+          <div>
+            <p className="camera-label">{moves.length ? `Moves (${moves.length})` : 'Moves'}</p>
+            <p className="camera-cube-moves t-condensed">
+              {moves.length
+                ? moves.slice(-48).map((m, i, a) => (
+                    <span key={moves.length - a.length + i} data-last={i === a.length - 1 || undefined}>{m.move}</span>
+                  ))
+                : <span className="t-dim">Turn a face.</span>}
+            </p>
+          </div>
           {facelets && matches === false && !recording && <p className="camera-note">The cube does not match the scramble shown. That is fine: PIVOT records the state the cube reports.</p>}
           {silent && <p className="camera-error">Nothing readable has come from the cube. Turn a face. If Messages stays at 0, the address PIVOT used is probably wrong: forget it and connect again.</p>}
           {!silent && received > 0 && !facelets && <p className="camera-note">The cube is talking but has not sent its state yet. Turn a face once.</p>}
-          <button className="btn btn-quiet" disabled={recording} onClick={() => void link.cube.markSolved().then(() => link.cube.requestState())} title="Use when the cube is solved in your hands but reports otherwise">Mark as solved</button>{' '}
+          <p className="camera-note">Reset cube tells the cube it is solved now. Use it when the cube in your hands is solved but the view shows otherwise.</p>
+          <button className="btn" disabled={recording} onClick={() => void smart.reset()}>Reset cube</button>{' '}
           <button className="btn btn-quiet" disabled={recording} onClick={() => void smart.disconnect()}>Disconnect</button>{' '}
           {silent && <button className="btn btn-quiet" onClick={() => void smart.forget()}>Forget address</button>}
         </>

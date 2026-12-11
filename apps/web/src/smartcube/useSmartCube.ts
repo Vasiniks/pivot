@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { applyMove, fromFaceletString, parseAlg, statesEqual, type CubeState, type Move } from '@pivot/cube-engine'
 import { SmartCube, forgetMac, normaliseMac } from './smartCube.ts'
 
 export type CubeLink =
@@ -16,6 +17,10 @@ export function useSmartCube() {
   const [battery, setBattery] = useState<number | null>(null)
   /** messages received from the cube, of any kind */
   const [received, setReceived] = useState(0)
+  /** the cube as it is now: its last reported state, with every move since applied */
+  const [live, setLive] = useState<{ state: CubeState; move: Move | null } | null>(null)
+  /** moves since connecting, the last reset, or clearMoves() */
+  const [moves, setMoves] = useState<{ move: string; at: number }[]>([])
   const answer = useRef<((mac: string | null) => void) | null>(null)
 
   const connect = useCallback(async () => {
@@ -30,12 +35,24 @@ export function useSmartCube() {
       )
       setReceived(cube.received)
       cube.listen({
-        state: (s) => setFacelets(s.facelets),
+        state: (s) => {
+          setFacelets(s.facelets)
+          // the reported state wins; if it only confirms what the moves gave, keep the turn animation
+          const reported = fromFaceletString(s.facelets)
+          setLive((cur) => (cur && statesEqual(cur.state, reported) ? cur : { state: reported, move: null }))
+        },
+        move: (m) => {
+          const move = parseAlg(m.move)[0]
+          if (!move) return
+          setLive((cur) => (cur ? { state: applyMove(cur.state, move), move } : cur))
+          setMoves((ms) => [...ms.slice(-299), { move: m.move, at: m.hostT ?? performance.now() }])
+        },
         battery: setBattery,
         message: () => setReceived(cube.received),
         disconnect: () => {
           setLink({ status: 'off' })
           setFacelets(null)
+          setLive(null)
         },
       })
       setLink({ status: 'connected', cube })
@@ -57,10 +74,21 @@ export function useSmartCube() {
     return true
   }, [])
 
+  const clearMoves = useCallback(() => setMoves([]), [])
+
+  /** Tell the cube it is solved now (use when it is solved in your hands but reports otherwise). */
+  const reset = useCallback(async () => {
+    if (link.status !== 'connected') return
+    await link.cube.markSolved()
+    setMoves([])
+    await link.cube.requestState()
+  }, [link])
+
   const disconnect = useCallback(async () => {
     if (link.status === 'connected') await link.cube.disconnect()
     setLink({ status: 'off' })
     setFacelets(null)
+    setLive(null)
   }, [link])
 
   /** Drop the remembered address (a wrong one makes the cube's messages unreadable). */
@@ -71,11 +99,12 @@ export function useSmartCube() {
     }
     setLink({ status: 'off' })
     setFacelets(null)
+    setLive(null)
   }, [link])
 
   useEffect(() => () => {
     answer.current?.(null)
   }, [])
 
-  return { link, facelets, battery, received, connect, giveAddress, disconnect, forget }
+  return { link, facelets, battery, received, live, moves, clearMoves, reset, connect, giveAddress, disconnect, forget }
 }

@@ -29,3 +29,8 @@
   .camera { grid-template-columns: 1fr; height: auto; }
   .camera-feed { height: 56vh; }
 }
+
+.camera-cube-view { height: 220px; margin: var(--s-2) 0; border-radius: 6px; background: var(--alu-2); display: grid; place-items: center; }
+.camera-cube-view > p { margin: 0; }
+.camera-cube-moves { display: flex; flex-wrap: wrap; gap: 2px var(--s-2); margin: var(--s-1) 0 var(--s-3); min-height: 1.5em; font-size: var(--t-md); }
+.camera-cube-moves [data-last] { color: var(--ink); font-weight: 700; }
