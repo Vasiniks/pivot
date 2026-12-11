@@ -4,6 +4,8 @@ import { ReplayScreen } from './screens/ReplayScreen.tsx'
 import { CameraScreen } from './screens/CameraScreen.tsx'
 import { AnalyseScreen } from './screens/AnalyseScreen.tsx'
 import { useRoute } from './lib/router.ts'
+import { SmartCubeProvider } from './smartcube/SmartCubeContext.tsx'
+import { CubeChip } from './smartcube/CubeChip.tsx'
 import './App.css'
 
 const NAV = [
@@ -17,6 +19,7 @@ export function App() {
   const [route = 'solve', param] = useRoute()
   const active = route === 'replay' ? 'history' : route
   return (
+    <SmartCubeProvider>
     <div className="app">
       <header className="app-bar">
         <a href="#/solve" className="app-mark t-expanded" aria-label="PIVOT home">PIVOT</a>
@@ -27,6 +30,7 @@ export function App() {
             </a>
           ))}
         </nav>
+        <CubeChip />
       </header>
       <main className="app-main">
         {route === 'history' ? (
@@ -42,5 +46,6 @@ export function App() {
         )}
       </main>
     </div>
+    </SmartCubeProvider>
   )
 }

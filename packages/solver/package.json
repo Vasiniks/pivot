@@ -6,9 +6,11 @@
   "description": "Deterministic CFOP analysis: optimal cross solver and verified OLL/PLL case dataset. Framework-independent.",
   "exports": {
     ".": "./src/index.ts",
-    "./cross": "./src/cross.ts"
+    "./cross": "./src/cross.ts",
+    "./twophase": "./src/twophase.ts"
   },
   "dependencies": {
-    "@pivot/cube-engine": "*"
+    "@pivot/cube-engine": "*",
+    "cubejs": "^1.3.2"
   }
 }

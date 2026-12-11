@@ -79,6 +79,25 @@ export function appendEvent(session: SolveSession, event: MoveEvent): SolveSessi
   return { ...session, events: insertEvent(session.events, event) }
 }
 
+/**
+ * Append a measured quarter turn, merging it with the previous turn into a
+ * double turn when it is the same face turned the same way within `windowMs`
+ * (a smart cube reports R2 as two quarter turns; notation counts one move).
+ * The merged event keeps the first quarter's start and its id.
+ */
+export function appendMeasuredTurn(session: SolveSession, event: MoveEvent, windowMs = 200): SolveSession {
+  const last = session.events.at(-1)
+  if (
+    last && last.type === 'turn' && event.type === 'turn' && last.source === event.source &&
+    last.move.family === event.move.family && Math.abs(last.move.amount) === 1 && last.move.amount === event.move.amount &&
+    event.t >= last.t && event.t - last.t <= windowMs
+  ) {
+    const merged: MoveEvent = { ...last, move: { family: last.move.family, amount: 2 }, duration: event.t - last.t }
+    return { ...session, events: [...session.events.slice(0, -1), merged] }
+  }
+  return appendEvent(session, event)
+}
+
 export class CorrectionError extends Error {
   constructor(message: string) {
     super(message)

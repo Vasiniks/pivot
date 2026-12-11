@@ -1,0 +1,32 @@
+.cube-chip { margin-left: auto; position: relative; align-self: center; }
+.cube-chip-button {
+  display: inline-flex; align-items: center; gap: var(--s-2);
+  font: inherit; font-size: var(--t-sm); color: var(--graphite-2);
+  background: var(--alu-0); border: 1px solid var(--alu-3); border-radius: 999px;
+  padding: 3px var(--s-3); cursor: pointer;
+}
+.cube-chip-button:hover { color: var(--graphite-3); border-color: var(--graphite-1); }
+.cube-chip-button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.cube-chip-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--alu-3); }
+.cube-chip-button[data-state='connected'] .cube-chip-dot { background: var(--st-green); }
+.cube-chip-button[data-state='connecting'] .cube-chip-dot,
+.cube-chip-button[data-state='needs-address'] .cube-chip-dot { background: var(--amber); }
+.cube-chip-button[data-state='error'] .cube-chip-dot { background: var(--rec); }
+.cube-chip-name { font-weight: 600; color: var(--graphite-3); }
+.cube-chip-low { color: var(--amber); font-weight: 600; }
+.cube-chip-pop {
+  position: absolute; right: 0; top: calc(100% + var(--s-2)); z-index: 20;
+  width: min(360px, calc(100vw - 2 * var(--s-4)));
+  background: var(--alu-1); border: 1px solid var(--alu-3); border-radius: 8px;
+  padding: var(--s-4); box-shadow: 0 8px 24px #1e212522;
+  max-height: calc(100vh - 80px); overflow-y: auto;
+}
+
+/* scramble guide */
+.solve-scramble .guide-steps, .guide-steps { display: flex; flex-wrap: wrap; gap: 2px var(--s-2); margin: var(--s-1) 0 var(--s-1); font-size: var(--t-lg); line-height: 1.3; }
+.guide-steps [data-s='done'] { color: var(--alu-3); }
+.guide-steps [data-s='now'] { color: var(--ink); font-weight: 700; text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 2px; }
+.guide-steps [data-s='fix'] { color: var(--amber); font-weight: 700; }
+.guide-steps [data-s='fix'][data-now] { text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 2px; }
+.solve-scramble .guide-status, .guide-status { margin: 0 0 var(--s-2); font-size: var(--t-sm); color: var(--graphite-2); min-height: 1.4em; }
+.guide-status[data-tone='warn'] { color: var(--amber); font-weight: 600; }

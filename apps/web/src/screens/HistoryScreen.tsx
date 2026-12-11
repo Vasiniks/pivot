@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { solveDuration, reconstructSession, type SolveSession } from '@pivot/solve-model'
 import { bestAverage, bestSingle, currentAverage, meanOf, segmentCfop, tpsSummary } from '@pivot/analytics'
+import { downloadForTraining, trainingSessions } from '../smartcube/exportTraining.ts'
 import { deleteSession, exportSessions, importSessions, listSessions, storageEstimate, unfinishedRecordings } from '../storage/db.ts'
 import { formatDate, formatTime, formatTps } from '../lib/format.ts'
 import { navigate } from '../lib/router.ts'
@@ -107,6 +108,7 @@ export function HistoryScreen() {
         <input className="history-search" type="search" placeholder="Search scrambles and notes" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search" />
         <span className="history-spacer" />
         <button className="btn" onClick={doExport} disabled={!rows.length}>Export solves</button>
+        <TrainingExport />
         <label className="btn">
           Import solves
           <input type="file" accept="application/json" hidden onChange={(e) => e.target.files?.[0] && doImport(e.target.files[0])} />
@@ -139,7 +141,7 @@ export function HistoryScreen() {
                 </th>
                 <td>{r.turns}</td>
                 <td>{formatTps(r.tps)}</td>
-                <td>{r.s.video ? 'webcam' : 'keyboard'}</td>
+                <td>{[r.s.video ? 'webcam' : null, r.s.events.some((e) => e.source === 'smartcube') ? 'smart cube' : null].filter(Boolean).join(', ') || 'keyboard'}</td>
                 <td className="t-dim">{formatDate(r.s.createdAt)}</td>
                 <td>
                   <button
@@ -189,5 +191,29 @@ function TimeChart({ rows }: { rows: Row[] }) {
       </svg>
       <figcaption className="t-dim">Each dot is a solve; the line is the rolling ao5.</figcaption>
     </figure>
+  )
+}
+
+/** Downloads every smart-cube recording (video plus moves) for training the move reader. */
+function TrainingExport() {
+  const [count, setCount] = useState<number | null>(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    void trainingSessions().then((s) => setCount(s.length))
+  }, [])
+  if (!count) return null
+  return (
+    <button
+      className="btn btn-quiet"
+      disabled={busy}
+      title="Saves each recording's video and a JSON of its measured moves. Then run scripts/ingest-smartcube.ts."
+      onClick={async () => {
+        setBusy(true)
+        for (const s of await trainingSessions()) await downloadForTraining(s)
+        setBusy(false)
+      }}
+    >
+      {busy ? 'Downloading…' : `Download ${count} smart-cube ${count === 1 ? 'recording' : 'recordings'} for training`}
+    </button>
   )
 }

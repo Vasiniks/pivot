@@ -1,4 +1,7 @@
-import { connectGanCube, type GanCubeConnection, type GanCubeEvent } from 'gan-web-bluetooth'
+import { connectGanCube, type GanCubeCommand, type GanCubeConnection, type GanCubeEvent } from 'gan-web-bluetooth'
+import { Subject } from 'rxjs'
+import { SOLVED, applyMove, formatMove, moveKind, toFaceletString } from '@pivot/cube-engine'
+import { KEYMAP, isTypingTarget } from '../lib/keymap.ts'
 
 /*
  * Bluetooth smart cube (GAN Gen2/3/4 protocols via gan-web-bluetooth: GAN356 i
@@ -101,6 +104,48 @@ export class SmartCube {
     await conn.sendCubeCommand({ type: 'REQUEST_HARDWARE' }).catch(() => {})
     await conn.sendCubeCommand({ type: 'REQUEST_FACELETS' })
     await conn.sendCubeCommand({ type: 'REQUEST_BATTERY' }).catch(() => {})
+    return cube
+  }
+
+  /**
+   * Development aid (open the app with ?simcube): a cube turned with the
+   * keyboard-solving keys, reporting moves, states and resets the way a GAN
+   * cube does. Face turns only, as a real smart cube reports. Named "Simulated
+   * cube" everywhere so it is never mistaken for a real one.
+   */
+  static simulated(): SmartCube {
+    const events$ = new Subject<GanCubeEvent>()
+    let state = SOLVED
+    let serial = 0
+    const report = () => events$.next({ timestamp: Math.floor(performance.now()), type: 'FACELETS', serial, facelets: toFaceletString(state), state: { CP: [], CO: [], EP: [], EO: [] } })
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || isTypingTarget(e.target, 'input, textarea, select')) return
+      const m = KEYMAP[e.key.toLowerCase()]
+      if (!m || moveKind(m.family) !== 'face') return
+      state = applyMove(state, m)
+      serial = (serial + 1) & 0xff
+      const now = Math.floor(performance.now())
+      const name = formatMove(m)
+      events$.next({ timestamp: now, type: 'MOVE', serial, face: 'URFDLB'.indexOf(name[0]!), direction: m.amount > 0 ? 0 : 1, move: name, localTimestamp: now, cubeTimestamp: now })
+    }
+    window.addEventListener('keydown', onKey)
+    const conn: GanCubeConnection = {
+      deviceName: 'Simulated cube',
+      deviceMAC: '',
+      events$,
+      async sendCubeCommand(c: GanCubeCommand) {
+        if (c.type === 'REQUEST_FACELETS') setTimeout(report, 20)
+        else if (c.type === 'REQUEST_RESET') state = SOLVED
+        else if (c.type === 'REQUEST_BATTERY') setTimeout(() => events$.next({ timestamp: Math.floor(performance.now()), type: 'BATTERY', batteryLevel: 100 }), 20)
+      },
+      async disconnect() {
+        window.removeEventListener('keydown', onKey)
+        events$.next({ timestamp: Math.floor(performance.now()), type: 'DISCONNECT' })
+      },
+    }
+    const cube = new SmartCube(conn)
+    void conn.sendCubeCommand({ type: 'REQUEST_FACELETS' })
+    void conn.sendCubeCommand({ type: 'REQUEST_BATTERY' })
     return cube
   }
 
