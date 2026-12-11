@@ -34,6 +34,8 @@ export type SmartCubeListener = {
   state?: (s: CubeStateSample) => void
   battery?: (percent: number) => void
   disconnect?: () => void
+  /** any message at all (a wrong address yields none that decode) */
+  message?: (type: string) => void
 }
 
 const MAC_KEY = 'pivot.smartcube.mac'
@@ -65,6 +67,10 @@ export class SmartCube {
   readonly mac: string
   private conn: GanCubeConnection
   private listeners = new Set<SmartCubeListener>()
+  // replies can arrive before a screen starts listening: keep the latest for late listeners
+  private lastState: CubeStateSample | null = null
+  private lastBattery: number | null = null
+  received = 0
 
   private constructor(conn: GanCubeConnection) {
     this.conn = conn
@@ -100,6 +106,8 @@ export class SmartCube {
 
   listen(l: SmartCubeListener): () => void {
     this.listeners.add(l)
+    if (this.lastState) l.state?.(this.lastState)
+    if (this.lastBattery != null) l.battery?.(this.lastBattery)
     return () => this.listeners.delete(l)
   }
 
@@ -117,7 +125,11 @@ export class SmartCube {
   }
 
   private dispatch(e: GanCubeEvent) {
+    this.received++
+    if (e.type === 'FACELETS') this.lastState = { hostT: e.timestamp, facelets: e.facelets }
+    else if (e.type === 'BATTERY') this.lastBattery = e.batteryLevel
     for (const l of this.listeners) {
+      l.message?.(e.type)
       if (e.type === 'MOVE') l.move?.({ move: e.move, hostT: e.localTimestamp, cubeT: e.cubeTimestamp })
       else if (e.type === 'FACELETS') l.state?.({ hostT: e.timestamp, facelets: e.facelets })
       else if (e.type === 'BATTERY') l.battery?.(e.batteryLevel)

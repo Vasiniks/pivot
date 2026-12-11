@@ -14,6 +14,8 @@ export function useSmartCube() {
   const [link, setLink] = useState<CubeLink>({ status: 'off' })
   const [facelets, setFacelets] = useState<string | null>(null)
   const [battery, setBattery] = useState<number | null>(null)
+  /** messages received from the cube, of any kind */
+  const [received, setReceived] = useState(0)
   const answer = useRef<((mac: string | null) => void) | null>(null)
 
   const connect = useCallback(async () => {
@@ -26,15 +28,18 @@ export function useSmartCube() {
             setLink({ status: 'needs-address', deviceName })
           }),
       )
+      setReceived(cube.received)
       cube.listen({
         state: (s) => setFacelets(s.facelets),
         battery: setBattery,
+        message: () => setReceived(cube.received),
         disconnect: () => {
           setLink({ status: 'off' })
           setFacelets(null)
         },
       })
       setLink({ status: 'connected', cube })
+      await cube.requestState().catch(() => {})
     } catch (e) {
       const err = e as Error
       // closing Chrome's device chooser is not an error
@@ -72,5 +77,5 @@ export function useSmartCube() {
     answer.current?.(null)
   }, [])
 
-  return { link, facelets, battery, connect, giveAddress, disconnect, forget }
+  return { link, facelets, battery, received, connect, giveAddress, disconnect, forget }
 }

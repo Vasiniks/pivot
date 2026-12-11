@@ -362,17 +362,17 @@ export function CameraScreen() {
 }
 
 function SmartCubePanel({ smart, recording, matches }: { smart: ReturnType<typeof useSmartCube>; recording: boolean; matches: boolean | null }) {
-  const { link, facelets, battery } = smart
+  const { link, facelets, battery, received } = smart
   const [address, setAddress] = useState('')
   const [badAddress, setBadAddress] = useState(false)
-  // a cube that connects but never reports its state is usually decrypting with a wrong address
+  // a cube that connects but sends nothing readable is usually decrypting with a wrong address
   const [silentLink, setSilentLink] = useState<typeof link | null>(null)
-  const silent = silentLink === link && !facelets
+  const silent = silentLink === link && received === 0
   useEffect(() => {
-    if (link.status !== 'connected' || facelets) return
-    const id = window.setTimeout(() => setSilentLink(link), 4000)
+    if (link.status !== 'connected' || received > 0) return
+    const id = window.setTimeout(() => setSilentLink(link), 5000)
     return () => window.clearTimeout(id)
-  }, [link, facelets])
+  }, [link, received])
 
   return (
     <div className="camera-calib camera-cube">
@@ -411,10 +411,12 @@ function SmartCubePanel({ smart, recording, matches }: { smart: ReturnType<typeo
           <dl>
             <div><dt>Cube</dt><dd>{link.cube.name}</dd></div>
             <div><dt>Battery</dt><dd>{battery != null ? `${battery}%` : '…'}</dd></div>
+            <div><dt>Messages</dt><dd>{received}</dd></div>
             <div><dt>State</dt><dd>{!facelets ? 'waiting for the cube' : matches ? 'matches the scramble' : isSolved(fromFaceletString(facelets)) ? 'solved' : 'scrambled'}</dd></div>
           </dl>
           {facelets && matches === false && !recording && <p className="camera-note">The cube does not match the scramble shown. That is fine: PIVOT records the state the cube reports.</p>}
-          {silent && <p className="camera-error">The cube is connected but not answering. If you typed its address, it may be wrong: forget it and connect again.</p>}
+          {silent && <p className="camera-error">Nothing readable has come from the cube. Turn a face. If Messages stays at 0, the address PIVOT used is probably wrong: forget it and connect again.</p>}
+          {!silent && received > 0 && !facelets && <p className="camera-note">The cube is talking but has not sent its state yet. Turn a face once.</p>}
           <button className="btn btn-quiet" disabled={recording} onClick={() => void link.cube.markSolved().then(() => link.cube.requestState())} title="Use when the cube is solved in your hands but reports otherwise">Mark as solved</button>{' '}
           <button className="btn btn-quiet" disabled={recording} onClick={() => void smart.disconnect()}>Disconnect</button>{' '}
           {silent && <button className="btn btn-quiet" onClick={() => void smart.forget()}>Forget address</button>}
