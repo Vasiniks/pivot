@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { COLOR_NAMES, SOLVED, applyAlg, applyMove, formatAlg, fromFaceletString, isSolved, parseAlg, randomMoveScramble, statesEqual, type CubeState } from '@pivot/cube-engine'
+import { COLOR_NAMES, SOLVED, applyAlg, applyMove, formatAlg, fromFaceletString, isSolved, parseAlg, randomMoveScramble, statesEqual, toFaceletString, type CubeState } from '@pivot/cube-engine'
 import { appendEvent, createSession, makeEvent, sessionToWire, solveDuration, type SolveSession } from '@pivot/solve-model'
 import { startRecording, pickMimeType, type RecorderHandle } from '../recording/recorder.ts'
 import { watchFrames, type FrameStats } from '../vision/frameStats.ts'
@@ -49,7 +49,13 @@ export function CameraScreen() {
   const sessionRef = useRef<SolveSession | null>(null)
   const phaseRef = useRef<Phase>('off')
   const log = useRef<SensorLog | null>(null)
-  const cubeState = useRef<CubeState | null>(null)
+  /*
+   * Candidate starting states, each followed through the measured moves: what
+   * the cube reported, and the scramble shown. A cube scrambled while it was off
+   * or not connected still believes it is solved, so its report can be wrong;
+   * whichever candidate reaches solved is the real start.
+   */
+  const tracks = useRef<{ start: string; state: CubeState; from: 'cube' | 'scramble' }[]>([])
   const finishRef = useRef<(dnf: boolean, at?: number) => Promise<void>>(async () => {})
   const updateSession = useCallback((s: SolveSession) => {
     sessionRef.current = s
@@ -148,7 +154,10 @@ export function CameraScreen() {
       const r = await startRecording(stream, s.id)
       recorder.current = r
       const vs = stream.getVideoTracks()[0]?.getSettings()
-      cubeState.current = start ? fromFaceletString(start) : null
+      const scrambled = applyAlg(SOLVED, scramble)
+      tracks.current = start
+        ? [{ start, state: fromFaceletString(start), from: 'cube' as const }, ...(statesEqual(fromFaceletString(start), scrambled) ? [] : [{ start: toFaceletString(scrambled), state: scrambled, from: 'scramble' as const }])]
+        : []
       smart.clearMoves()
       log.current = cube ? { sessionId: s.id, device: cube.name, t0: r.t0, moves: [], states: start ? [{ hostT: r.t0, facelets: start }] : [] } : null
       updateSession({
@@ -211,9 +220,13 @@ export function CameraScreen() {
           setPhase('solving')
         }
         updateSession(next)
-        if (cubeState.current) {
-          cubeState.current = applyMove(cubeState.current, move)
-          if (isSolved(cubeState.current)) void finishRef.current(false, t)
+        for (const tr of tracks.current) tr.state = applyMove(tr.state, move)
+        const done = tracks.current.find((tr) => isSolved(tr.state))
+        if (done) {
+          if (done.start !== sessionRef.current?.initialState) {
+            updateSession({ ...sessionRef.current!, initialState: done.start, notes: 'The cube reported a different starting state; the scramble shown is the one that ends solved, so it is used.' })
+          }
+          void finishRef.current(false, t)
         }
       },
     })
@@ -431,7 +444,7 @@ function SmartCubePanel({ smart, recording, matches }: { smart: ReturnType<typeo
                 : <span className="t-dim">Turn a face.</span>}
             </p>
           </div>
-          {facelets && matches === false && !recording && <p className="camera-note">The cube does not match the scramble shown. That is fine: PIVOT records the state the cube reports.</p>}
+          {facelets && matches === false && !recording && <p className="camera-note">The cube’s memory does not match the scramble shown. If you scrambled it while it was off, that is fine: when the solve ends, PIVOT uses whichever start actually ends solved.</p>}
           {silent && <p className="camera-error">Nothing readable has come from the cube. Turn a face. If Messages stays at 0, the address PIVOT used is probably wrong: forget it and connect again.</p>}
           {!silent && received > 0 && !facelets && <p className="camera-note">The cube is talking but has not sent its state yet. Turn a face once.</p>}
           <p className="camera-note">Reset cube tells the cube it is solved now. Use it when the cube in your hands is solved but the view shows otherwise.</p>
